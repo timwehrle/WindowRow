@@ -13,7 +13,7 @@ struct SetupView: View {
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
             if case let .failed(error) = manager.state {
-                Text("Window Row couldn’t start").font(.title2.bold())
+                Text("Window Row couldn't start").font(.title2.bold())
                 ScrollView {
                     Text(verbatim: error).textSelection(.enabled)
                 }

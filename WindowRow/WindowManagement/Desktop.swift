@@ -218,7 +218,7 @@ actor Desktop {
         fallback: CGDirectDisplayID,
         animated: Bool,
         settings: Settings
-    ) -> (display: CGDirectDisplayID, target: FocusTarget, order: AppOrder?)? {
+    ) -> (display: CGDirectDisplayID, target: FocusTarget, order: AppOrder?, moving: Bool, ring: FocusRing?)? {
         guard !Task.isCancelled else { return nil }
 
         let current = focusedWindow
@@ -229,7 +229,7 @@ actor Desktop {
 
         focusedWindow = id
         layout(display, settings: settings, focused: id, animated: animated)
-        return (display, FocusTarget(id: id, pid: pid), appOrder())
+        return (display, FocusTarget(id: id, pid: pid), appOrder(), slides.values.contains { $0.moving }, focusRing())
     }
 
     /// Never query other processes or rebuild window order on the frame path.

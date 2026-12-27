@@ -150,7 +150,12 @@ final class WindowManager {
                 guard !Task.isCancelled else { return }
 
                 if let selection {
-                    startFrames(on: selection.display)
+                    if selection.moving || displayLink != nil {
+                        focusPanel.clear()
+                        startFrames(on: selection.display)
+                    } else {
+                        focusPanel.apply(selection.ring, settings: settings.focus)
+                    }
                     activate(selection.target)
                     workspaces.updateStack(order: selection.order)
                 }
@@ -187,6 +192,7 @@ extension WindowManager {
         }
         scrolled = display
         lastScroll = CACurrentMediaTime()
+        focusPanel.clear()
         startFrames(on: display)
     }
 
@@ -226,13 +232,13 @@ extension WindowManager {
             guard let self, !Task.isCancelled else { return }
 
             frameTask = nil
-            focusPanel.apply(frame.ring, settings: settings.focus, reorder: false)
             guard !frame.moving, self.deltas.isEmpty, navigation == nil,
                   time - lastScroll > 0.1
             else { return }
 
             displayLink?.invalidate()
             displayLink = nil
+            focusPanel.apply(frame.ring, settings: settings.focus)
             refreshIfIdle()
         }
         deltas.removeAll()
@@ -302,13 +308,14 @@ extension WindowManager {
             guard let self, !Task.isCancelled else { return }
 
             if let snapshot {
-                focusPanel.apply(snapshot.ring, settings: settings.focus, reorder: true)
+                if let display = snapshot.motion {
+                    focusPanel.clear()
+                    startFrames(on: display)
+                } else {
+                    focusPanel.apply(snapshot.ring, settings: settings.focus)
+                }
                 workspaces.refresh(snapshot.apps, order: snapshot.order)
                 finishScroll(on: settled, target: snapshot.target)
-
-                if let display = snapshot.motion {
-                    startFrames(on: display)
-                }
             }
             worker = nil
 

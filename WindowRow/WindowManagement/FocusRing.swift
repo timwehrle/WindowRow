@@ -1,6 +1,6 @@
 import AppKit
 
-struct FocusRing: Sendable {
+struct FocusRing: Equatable, Sendable {
     let id: CGWindowID
     let frame: CGRect
 
@@ -29,7 +29,7 @@ final class FocusPanel {
         previous = nil
     }
 
-    func apply(_ ring: FocusRing?, settings: Settings.Focus, reorder: Bool) {
+    func apply(_ ring: FocusRing?, settings: Settings.Focus) {
         guard settings.style == .border, settings.opacity > 0, let ring,
               let top = NSScreen.screens.first?.frame.maxY
         else {
@@ -44,8 +44,13 @@ final class FocusPanel {
         // Avoid flashing the solid fill over the new target before reordering.
         if let previous, previous != ring.id { window.orderOut(nil) }
 
-        if window.frame != rect { window.setFrame(rect, display: false) }
-        guard reorder || previous != ring.id else { return }
+        if window.frame != rect {
+            if window.frame.size == rect.size {
+                window.setFrameOrigin(rect.origin)
+            } else {
+                window.setFrame(rect, display: false)
+            }
+        }
 
         let layer = window.contentView?.layer
         let workspace = NSWorkspace.shared
