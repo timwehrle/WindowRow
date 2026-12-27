@@ -20,6 +20,7 @@ final class WindowManager {
     private var polling: Task<Void, Never>?
     private var settings = Settings()
     private let desktop = Desktop()
+    private let focusPanel = FocusPanel()
     private var worker: (task: Task<Void, Never>, interruptible: Bool)?
     private var pending = false
 
@@ -214,7 +215,7 @@ extension WindowManager {
         let time = link.targetTimestamp
         let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         frameTask = Task { [weak self, desktop, deltas, direct] in
-            let moving = await desktop.advance(
+            let frame = await desktop.advance(
                 deltas: deltas,
                 direct: direct,
                 frameStart: frameStart,
@@ -224,7 +225,8 @@ extension WindowManager {
             guard let self, !Task.isCancelled else { return }
 
             frameTask = nil
-            guard !moving, self.deltas.isEmpty, navigation == nil,
+            focusPanel.apply(frame.ring, settings: settings.focus, reorder: false)
+            guard !frame.moving, self.deltas.isEmpty, navigation == nil,
                   time - lastScroll > 0.1
             else { return }
 
@@ -249,6 +251,7 @@ extension WindowManager {
     }
 
     func desktopChanged() {
+        focusPanel.clear()
         cancelWork()
         drag = nil
         areas.removeAll()
@@ -298,6 +301,7 @@ extension WindowManager {
             guard let self, !Task.isCancelled else { return }
 
             if let snapshot {
+                focusPanel.apply(snapshot.ring, settings: settings.focus, reorder: true)
                 workspaces.refresh(snapshot.apps)
                 finishScroll(on: settled, target: snapshot.target)
 
@@ -332,13 +336,14 @@ extension WindowManager {
         switch event.type {
         case .leftMouseDown:
             cancelWork()
-            drag = Drag.begin(at: event.timestamp)
+            drag = Drag.begin(at: event.timestamp, windowNumber: focusPanel.windowUnderPointer())
             lastUpdate = 0
         case .leftMouseUp where drag != nil:
             cancelWork()
             drag?.held = false
             update()
         case .leftMouseDragged where drag != nil && event.timestamp - lastUpdate >= 0.05:
+            focusPanel.clear()
             drag?.didDrag = true
             lastUpdate = event.timestamp
             update()
@@ -368,6 +373,7 @@ extension WindowManager {
         guard state == .running else { return }
 
         Task { [observer] in await observer.observe(nil) }
+        focusPanel.clear()
         polling?.cancel()
         polling = nil
         cancelWork()

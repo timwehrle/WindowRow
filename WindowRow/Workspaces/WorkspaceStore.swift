@@ -11,6 +11,7 @@ final class WorkspaceStore {
     private let defaults: UserDefaults
     private var managed: [NSRunningApplication] = []
     private var hidden: Set<NSRunningApplication> = []
+    @ObservationIgnored private var iconTransition: Task<Void, Never>?
     private var iconIDs: [String] = []
 
     init(defaults: UserDefaults = .standard) {
@@ -124,7 +125,54 @@ final class WorkspaceStore {
 
             return NSWorkspace.shared.icon(forFile: url.path)
         }
-        stack = Self.iconStack(icons)
+        transition(to: Self.iconStack(icons))
+    }
+
+    private func transition(to next: NSImage?) {
+        iconTransition?.cancel()
+        iconTransition = nil
+        guard let current = stack, let next, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            stack = next
+            return
+        }
+
+        // MenuBarExtra consumes a single image. Blend from the last displayed
+        // frame so another focus change can interrupt the transition.
+        iconTransition = Task { [weak self] in
+            let start = CACurrentMediaTime()
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .milliseconds(16))
+                } catch { return }
+                guard let self, !Task.isCancelled else { return }
+
+                let progress = (CACurrentMediaTime() - start) / 0.16
+                guard progress < 1 else {
+                    stack = next
+                    iconTransition = nil
+                    return
+                }
+
+                let amount = progress * progress * (3 - 2 * progress)
+                stack = Self.blend(current, next, amount: amount)
+            }
+        }
+    }
+
+    private static func blend(_ from: NSImage, _ to: NSImage, amount: Double) -> NSImage {
+        let width = from.size.width + (to.size.width - from.size.width) * amount
+        let size = NSSize(width: width.rounded(), height: 20)
+        return NSImage(size: size, flipped: false) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+
+            // Isolate additive blending from the menu bar background. Pixels
+            // common to both stacks stay fully opaque throughout the fade.
+            context.beginTransparencyLayer(auxiliaryInfo: nil)
+            from.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1 - amount)
+            to.draw(at: .zero, from: .zero, operation: .plusLighter, fraction: amount)
+            context.endTransparencyLayer()
+            return true
+        }
     }
 
     static func iconStack(_ icons: [NSImage]) -> NSImage? {

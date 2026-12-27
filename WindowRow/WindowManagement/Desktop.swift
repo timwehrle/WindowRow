@@ -32,8 +32,7 @@ struct Drag: Sendable {
         )
     }
 
-    @MainActor static func begin(at time: TimeInterval) -> Drag? {
-        let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+    static func begin(at time: TimeInterval, windowNumber number: Int) -> Drag? {
         guard let id = CGWindowID(exactly: number), id != 0,
               let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
               let frame = info.first.flatMap(windowFrame)
@@ -176,6 +175,13 @@ actor Desktop {
     private var slides: [CGDirectDisplayID: Slide] = [:]
     private var focusedWindow: CGWindowID?
 
+    private func focusRing() -> FocusRing? {
+        guard let id = focusedWindow, let frame = placements[id]?.frame,
+              screens.values.contains(where: { frame.intersects($0.viewport) }) else { return nil }
+
+        return FocusRing(id: id, frame: frame)
+    }
+
     private func focusedID(in app: AXUIElement) throws(AXTimeout) -> CGWindowID? {
         guard let value = try app.attribute(kAXFocusedWindowAttribute),
               CFGetTypeID(value) == AXUIElementGetTypeID()
@@ -218,7 +224,7 @@ actor Desktop {
         frameStart: TimeInterval,
         time: TimeInterval,
         animated: Bool
-    ) -> Bool {
+    ) -> (moving: Bool, ring: FocusRing?) {
         for display in screens.keys {
             guard !Task.isCancelled, var slide = slides[display] else { continue }
 
@@ -238,7 +244,7 @@ actor Desktop {
                 render(display, offset: slide.position, positionOnly: true)
             }
         }
-        return slides.values.contains { $0.moving }
+        return (slides.values.contains { $0.moving }, focusRing())
     }
 
     private func visibleWindows() -> VisibleWindows? {
@@ -308,13 +314,20 @@ actor Desktop {
         return drag.id
     }
 
+    struct Snapshot {
+        let apps: [pid_t]
+        let motion: CGDirectDisplayID?
+        let target: FocusTarget?
+        let ring: FocusRing?
+    }
+
     func tile(
         screens: [CGDirectDisplayID: DisplayArea],
         frontmost: pid_t?,
         settings: Settings,
         interaction: (drag: Drag?, scrolled: CGDirectDisplayID?),
         animated: Bool
-    ) -> (apps: [pid_t], motion: CGDirectDisplayID?, target: FocusTarget?)? {
+    ) -> Snapshot? {
         let start = CACurrentMediaTime()
         defer {
             let elapsed = CACurrentMediaTime() - start
@@ -377,7 +390,12 @@ actor Desktop {
             )
         }
         let target = settleFocus(on: interaction.scrolled, current: scan.focused)
-        return (scan.managed, slides.first { $0.value.moving }?.key, target)
+        return Snapshot(
+            apps: scan.managed,
+            motion: slides.first { $0.value.moving }?.key,
+            target: target,
+            ring: drag?.held == true ? nil : focusRing()
+        )
     }
 
     private func settleFocus(on display: CGDirectDisplayID?, current: CGWindowID?) -> FocusTarget? {
