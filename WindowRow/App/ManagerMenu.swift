@@ -12,41 +12,27 @@ struct ManagerMenu: View {
         case .starting:
             Text("Starting Window Row…")
         case .running:
-            let store = delegate.manager.workspaces
-            Section("Workspaces") {
-                Button("All Apps", systemImage: store.active == nil ? "checkmark" : "square.grid.2x2") {
-                    store.select(nil)
-                    delegate.manager.update()
-                }
-                ForEach(store.groups) { group in
-                    Button(
-                        group.name, systemImage: store.active?.id == group.id ? "checkmark" : "rectangle.stack"
-                    ) {
-                        store.select(group)
-                        delegate.manager.update()
-                    }
-                }
-
-                if let message = store.message {
-                    Text(message)
-                }
+            if let spaceLabel = delegate.manager.indicator.space?.label {
+                Text(spaceLabel)
+                Divider()
             }
-            Button("New Workspace…") { delegate.editWorkspace(nil) }
-
-            if !store.groups.isEmpty {
-                Menu("Edit Workspace") {
-                    ForEach(store.groups) { group in
-                        Button(group.name) { delegate.editWorkspace(group) }
-                    }
-                }
-            }
-            Divider()
             Button("Previous Window") { delegate.manager.cycle(-1) }
             Button("Next Window") { delegate.manager.cycle(1) }
+            Divider()
 
             if delegate.manager.scrollEnabled {
-                Text("⌃⌥←  Previous    ⌃⌥→  Next")
-                Text("Hold ⌥ and scroll to slide windows")
+                let shortcuts = delegate.manager.settings.shortcuts
+
+                if let prev = shortcuts.previousWindow?.displayString,
+                   let next = shortcuts.nextWindow?.displayString
+                {
+                    Text("\(prev)  Previous    \(next)  Next")
+                }
+                Text(
+                    delegate.manager.settings.freeScrolling
+                        ? "Hold ⌥ and scroll to pan freely"
+                        : "Hold ⌥ and scroll to focus windows"
+                )
             } else {
                 Text("Shortcuts unavailable — check Accessibility and resume")
             }

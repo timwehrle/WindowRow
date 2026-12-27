@@ -14,7 +14,7 @@ final class WindowManager {
         case failed(String)
     }
 
-    let workspaces = WorkspaceStore()
+    let indicator = StripIndicator()
     private(set) var state = State.setup
 
     private var polling: Task<Void, Never>?
@@ -27,11 +27,15 @@ final class WindowManager {
     @ObservationIgnored private var displayLink: CADisplayLink?
     @ObservationIgnored private var frameTask: Task<Void, Never>?
     private var navigation: Task<Void, Never>?
+    private var switchingSpace = false
     private let focus = WindowFocus()
     private let observer = FocusObserver()
     private var activation: Task<Void, Never>?
+    private var focusAfterSlide: FocusTarget?
     private var scrolled: CGDirectDisplayID?
     private var steps = 0
+    private var scrollDisplay: CGDirectDisplayID?
+    @ObservationIgnored private var gesture = ScrollGesture()
     @ObservationIgnored private var direct: Set<CGDirectDisplayID> = []
     @ObservationIgnored private var lastScroll = 0.0
     private var areas: [CGDirectDisplayID: DisplayArea] = [:]
@@ -76,11 +80,12 @@ final class WindowManager {
 
         if refresh == nil {
             scrollEnabled = WindowInput.start(
+                shortcuts: settings.shortcuts,
                 onCycle: { [weak self] steps in
                     self?.cycle(steps) ?? false
                 },
-                onScroll: { [weak self] point, amount, precise in
-                    self?.scroll(at: point, by: amount, precise: precise)
+                onScroll: { [weak self] point, sample in
+                    self?.scroll(at: point, sample: sample) ?? false
                 }
             )
             monitor = NSEvent.addGlobalMonitorForEvents(
@@ -102,12 +107,24 @@ final class WindowManager {
 
         try updated.save()
         let intervalChanged = updated.interval != settings.interval
+
+        if settings.freeScrolling != updated.freeScrolling {
+            focusAfterSlide = nil
+            gesture = ScrollGesture()
+            scrolled = nil
+            deltas.removeAll()
+            direct.removeAll()
+        }
         settings = updated
 
         guard state == .running else { return }
 
         if intervalChanged {
             startPolling()
+        }
+
+        if refresh == nil {
+            WindowInput.updateShortcuts(updated.shortcuts)
         }
         update()
     }
@@ -141,12 +158,17 @@ final class WindowManager {
     }
 
     @discardableResult
-    func cycle(_ direction: Int) -> Bool {
-        guard state == .running, drag == nil, !areas.isEmpty,
+    func cycle(_ direction: Int, on display: CGDirectDisplayID? = nil) -> Bool {
+        guard state == .running, !switchingSpace, drag == nil, !areas.isEmpty,
               let fallback = NSScreen.main?.displayID ?? areas.keys.first
         else { return false }
 
         scrolled = nil
+
+        if scrollDisplay != display {
+            steps = 0
+            scrollDisplay = display
+        }
         steps += direction
         guard navigation == nil else { return true }
 
@@ -161,8 +183,10 @@ final class WindowManager {
             while steps != 0, !Task.isCancelled {
                 let count = steps
                 steps = 0
+                let requestedDisplay = scrollDisplay
                 let selection = await desktop.cycle(
                     steps: count,
+                    scrollDisplay: requestedDisplay,
                     fallback: fallback,
                     animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                     settings: settings
@@ -176,8 +200,15 @@ final class WindowManager {
                     } else {
                         focusPanel.apply(selection.ring, settings: settings.focus)
                     }
-                    activate(selection.target)
-                    workspaces.updateStack(order: selection.order)
+
+                    // Raising a parked window can make macOS pull it onscreen mid-slide.
+                    if requestedDisplay != nil, selection.moving, displayLink != nil {
+                        focusAfterSlide = selection.target
+                    } else {
+                        focusAfterSlide = nil
+                        activate(selection.target)
+                    }
+                    indicator.refresh(selection.presentation)
                 }
             }
             navigation = nil
@@ -193,10 +224,22 @@ final class WindowManager {
 // MARK: - Scrolling
 
 extension WindowManager {
-    private func scroll(at point: CGPoint, by amount: Int, precise: Bool) {
-        guard state == .running, drag == nil,
+    private func scroll(at point: CGPoint, sample: ScrollGesture.Sample) -> Bool {
+        guard state == .running, !switchingSpace, drag == nil,
               let display = areas.first(where: { $0.value.bounds.contains(point) })?.key
-        else { return }
+        else { return false }
+
+        if !settings.freeScrolling {
+            let step = gesture.focusStep(sample)
+
+            if step != 0 {
+                cycle(step, on: display)
+            }
+            return true
+        }
+
+        let amount = gesture.delta(sample)
+        guard amount != 0 else { return true }
 
         // The last frame requests a fresh scan. Yield an in-progress poll
         // before it makes more synchronous AX queries ahead of the gesture.
@@ -207,13 +250,14 @@ extension WindowManager {
         }
         deltas[display, default: 0] += amount
 
-        if precise {
+        if sample.precise {
             direct.insert(display)
         }
         scrolled = display
         lastScroll = CACurrentMediaTime()
         focusPanel.clear()
         startFrames(on: display)
+        return true
     }
 
     static func frameRate(for maximumFPS: Int) -> CAFrameRateRange {
@@ -259,7 +303,13 @@ extension WindowManager {
             displayLink?.invalidate()
             displayLink = nil
             focusPanel.apply(frame.ring, settings: settings.focus)
-            refreshIfIdle()
+
+            if let target = focusAfterSlide {
+                focusAfterSlide = nil
+                activate(target)
+            } else {
+                refreshIfIdle()
+            }
         }
         deltas.removeAll()
         direct.removeAll()
@@ -269,7 +319,16 @@ extension WindowManager {
 // MARK: - Desktop updates
 
 extension WindowManager {
-    func refreshIfIdle() {
+    func focusChanged() {
+        // A user switch takes precedence even while desktop.cycle is suspended.
+        if focusAfterSlide != nil || (navigation != nil && scrollDisplay != nil) {
+            cancelWork()
+        }
+        scrolled = nil
+        refreshIfIdle()
+    }
+
+    private func refreshIfIdle() {
         // Switching apps via a shortcut emits activation notifications. The final
         // animation frame already requests a scan, so avoid blocking it with another.
         if displayLink == nil, navigation == nil {
@@ -277,9 +336,20 @@ extension WindowManager {
         }
     }
 
+    func spaceChanged() {
+        guard state == .running else { return }
+
+        focusPanel.clear()
+        cancelWork()
+        drag = nil
+        switchingSpace = true
+        update()
+    }
+
     func desktopChanged() {
         focusPanel.clear()
         cancelWork()
+        switchingSpace = false
         drag = nil
         areas.removeAll()
         update()
@@ -313,29 +383,15 @@ extension WindowManager {
         areas = NSScreen.displayAreas(padding: padding, gap: settings.gap)
         guard !areas.isEmpty else { return }
 
-        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        Task { [observer] in await observer.observe(pid) }
         let settled = displayLink == nil ? scrolled : nil
-        let task = Task { [desktop, settings, drag, areas, weak self] in
-            let snapshot = await desktop.tile(
-                screens: areas,
-                frontmost: pid,
-                settings: settings,
-                interaction: (drag, settled),
-                animated: animated
-            )
-            guard let self, !Task.isCancelled else { return }
+        let task = Task { [weak self, drag] in
+            guard let self else { return }
+
+            let snapshot = await scan(drag: drag, settled: settled)
+            guard !Task.isCancelled else { return }
 
             if let snapshot {
-                if let display = snapshot.motion {
-                    focusPanel.clear()
-                    startFrames(on: display)
-                } else {
-                    focusPanel.apply(snapshot.ring, settings: settings.focus)
-                }
-                workspaces.refresh(snapshot.apps, order: snapshot.order)
-                finishScroll(on: settled, target: snapshot.target)
+                apply(snapshot, settled: settled)
             }
             worker = nil
 
@@ -352,6 +408,55 @@ extension WindowManager {
         }
     }
 
+    private func apply(_ snapshot: Desktop.Snapshot, settled: CGDirectDisplayID?) {
+        if let display = snapshot.motion {
+            focusPanel.clear()
+            startFrames(on: display)
+        } else {
+            focusPanel.apply(snapshot.ring, settings: settings.focus)
+        }
+        indicator.refresh(snapshot.presentation, switching: switchingSpace)
+        switchingSpace = false
+        finishScroll(on: settled, target: snapshot.target)
+    }
+
+    private func scan(drag: Drag?, settled: CGDirectDisplayID?) async -> Desktop.Snapshot? {
+        var previous: SpaceScan?
+        let quickAttempts = 8
+        var attempts = 0
+        while !Task.isCancelled {
+            guard let fallback = NSScreen.main?.displayID ?? areas.keys.min() else { return nil }
+
+            let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            Task { [observer] in await observer.observe(pid) }
+            let request = Desktop.ScanRequest(
+                screens: areas, frontmost: pid, fallback: fallback, switching: switchingSpace,
+                settings: settings, drag: drag, scrolled: settled,
+                animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            )
+            switch await desktop.tile(request, previous: previous) {
+            case let .ready(snapshot): return snapshot
+            case let .retry(sample):
+                previous = sample
+                attempts += 1
+                // Keep a slow recovery scan alive during a switch even with a long poll interval.
+                // Never enable navigation against the previous Space's windows.
+                guard attempts < quickAttempts || switchingSpace else { return nil }
+                guard hasAccess else {
+                    pause()
+                    state = .setup
+                    return nil
+                }
+
+                do {
+                    try await Task.sleep(for: .milliseconds(attempts < quickAttempts ? 80 : 500))
+                } catch { return nil }
+            case nil: return nil
+            }
+        }
+        return nil
+    }
+
     private func finishScroll(on display: CGDirectDisplayID?, target: FocusTarget?) {
         guard let display, display == scrolled, displayLink == nil else { return }
 
@@ -361,6 +466,8 @@ extension WindowManager {
     }
 
     private func handleMouse(_ event: NSEvent) {
+        guard !switchingSpace else { return }
+
         switch event.type {
         case .leftMouseDown:
             cancelWork()
@@ -386,10 +493,13 @@ extension WindowManager {
         frameTask = nil
         activation?.cancel()
         activation = nil
+        focusAfterSlide = nil
         scrolled = nil
         navigation?.cancel()
         navigation = nil
         steps = 0
+        scrollDisplay = nil
+        gesture = ScrollGesture()
         direct.removeAll()
         deltas.removeAll()
         worker?.task.cancel()
@@ -404,6 +514,7 @@ extension WindowManager {
         focusPanel.clear()
         polling?.cancel()
         polling = nil
+        switchingSpace = false
         cancelWork()
 
         if scrollEnabled {
@@ -416,7 +527,7 @@ extension WindowManager {
         }
         monitor = nil
         drag = nil
-        workspaces.select(nil)
+        indicator.clear()
         state = .paused
     }
 }

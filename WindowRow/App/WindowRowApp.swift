@@ -8,21 +8,14 @@ struct WindowRowApp: App {
         MenuBarExtra {
             ManagerMenu(delegate: delegate)
         } label: {
-            let store = delegate.manager.workspaces
-
-            if delegate.manager.state == .running {
-                Label {
-                    Text(store.active?.name ?? "All Apps")
-                } icon: {
-                    if let stack = store.stack {
-                        Image(nsImage: stack).renderingMode(.original)
-                    } else {
-                        Image(systemName: "rectangle.split.3x1")
-                    }
-                }
-                .labelStyle(.titleAndIcon)
+            if delegate.manager.state == .running, let stack = delegate.manager.indicator.stack {
+                Image(nsImage: stack)
+                    .renderingMode(.original)
+                    .accessibilityLabel("Window Row")
             } else {
-                Image(systemName: "rectangle.split.3x1").accessibilityLabel("Window Row")
+                Image("MenuBarIcon")
+                    .renderingMode(.template)
+                    .accessibilityLabel("Window Row")
             }
         }
     }

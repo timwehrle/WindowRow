@@ -1,30 +1,53 @@
-import Carbon.HIToolbox
+import AppKit
 import CoreGraphics
 
 /// Use a single session tap so a strip gesture doesn't also scroll the app underneath.
 @MainActor
 enum WindowInput {
-    private static var gesture = ScrollGesture()
-    private static var tap: CFMachPort?
-    private static var handler: ((CGPoint, Int, Bool) -> Void)?
-    private static var cycle: ((Int) -> Bool)?
+    private static var recordingMonitor: Any?
 
-    nonisolated static func steps(for event: CGEvent) -> Int? {
-        guard event.type == .keyDown,
-              event.flags.intersection([.maskAlternate, .maskControl, .maskCommand, .maskShift])
-              == [.maskControl, .maskAlternate]
-        else { return nil }
-
-        switch Int(event.getIntegerValueField(.keyboardEventKeycode)) {
-        case kVK_LeftArrow: return -1
-        case kVK_RightArrow: return 1
-        default: return nil
+    static func recordShortcut(_ handle: @escaping (NSEvent) -> Void) {
+        stopRecording()
+        recordingMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            handle(event)
+            return nil
         }
     }
 
+    static func stopRecording() {
+        if let recordingMonitor {
+            NSEvent.removeMonitor(recordingMonitor)
+            self.recordingMonitor = nil
+        }
+    }
+
+    private static var tap: CFMachPort?
+    private static var shortcuts = Settings.Shortcuts()
+    private static var handler: ((CGPoint, ScrollGesture.Sample) -> Bool)?
+    private static var cycle: ((Int) -> Bool)?
+
+    nonisolated static func steps(for event: CGEvent, shortcuts: Settings.Shortcuts) -> Int? {
+        guard event.type == .keyDown,
+              let shortcut = Shortcut(
+                  keyCode: Int(event.getIntegerValueField(.keyboardEventKeycode)), modifiers: event.flags
+              )
+        else { return nil }
+
+        if shortcut == shortcuts.previousWindow { return -1 }
+
+        if shortcut == shortcuts.nextWindow { return 1 }
+
+        return nil
+    }
+
+    static func updateShortcuts(_ updated: Settings.Shortcuts) {
+        shortcuts = updated
+    }
+
     static func start(
+        shortcuts: Settings.Shortcuts,
         onCycle: @escaping (Int) -> Bool,
-        onScroll: @escaping (CGPoint, Int, Bool) -> Void
+        onScroll: @escaping (CGPoint, ScrollGesture.Sample) -> Bool
     ) -> Bool {
         stop()
         let events: CGEventMask = (1 << CGEventType.scrollWheel.rawValue) | (1 << CGEventType.keyDown.rawValue)
@@ -48,6 +71,7 @@ enum WindowInput {
         }
 
         tap = port
+        self.shortcuts = shortcuts
         cycle = onCycle
         handler = onScroll
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -61,25 +85,19 @@ enum WindowInput {
             CGEvent.tapEnable(tap: tap, enable: true)
         }
 
-        if let steps = steps(for: event) {
+        if recordingMonitor == nil, let steps = steps(for: event, shortcuts: shortcuts) {
             return cycle?(steps) == true
         }
 
         guard let sample = ScrollGesture.Sample(event) else { return false }
 
-        let amount = gesture.delta(sample)
-
-        if amount != 0 {
-            handler?(event.location, amount, sample.precise)
-        }
-        return true
+        return handler?(event.location, sample) == true
     }
 
     static func stop() {
         if let tap {
             CFMachPortInvalidate(tap)
         }
-        gesture = ScrollGesture()
         tap = nil
         cycle = nil
         handler = nil

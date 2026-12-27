@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 
 struct Settings: Equatable, Sendable {
@@ -11,11 +12,22 @@ struct Settings: Equatable, Sendable {
         var duration = 120
     }
 
+    struct Shortcuts: Equatable, Sendable {
+        var previousWindow = Shortcut(keyCode: kVK_LeftArrow, modifiers: [.maskControl, .maskAlternate])
+        var nextWindow = Shortcut(keyCode: kVK_RightArrow, modifiers: [.maskControl, .maskAlternate])
+
+        var hasDuplicates: Bool {
+            previousWindow != nil && previousWindow == nextWindow
+        }
+    }
+
     var focus = Focus()
+    var shortcuts = Shortcuts()
     var interval = 500
     var padding = 12
     var gap = 12
     var columnWidth: Int?
+    var freeScrolling = false
 
     static var fileURL: URL {
         let path = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
@@ -47,6 +59,7 @@ struct Settings: Equatable, Sendable {
         column_width = \(widthValue)
         gap = \(gap)
         padding = \(padding)
+        free_scrolling = \(freeScrolling)
 
         [focus]
         style = "\(focus.style.rawValue)"
@@ -54,6 +67,10 @@ struct Settings: Equatable, Sendable {
         radius = \(Self.formatNumber(focus.radius))
         opacity = \(Self.formatNumber(focus.opacity))
         duration = \(focus.duration)
+
+        [shortcuts]
+        previous_window = "\(shortcuts.previousWindow?.configString ?? "")"
+        next_window = "\(shortcuts.nextWindow?.configString ?? "")"
         """ + "\n"
     }
 
@@ -69,6 +86,7 @@ struct Settings: Equatable, Sendable {
 
     private static func formatNumber(_ value: Double) -> String {
         let rounded = (value * 100).rounded() / 100
+
         if rounded.rounded() == rounded {
             return String(Int(rounded))
         }
@@ -94,7 +112,7 @@ struct Settings: Equatable, Sendable {
                 continue
             }
 
-            if ["[layout]", "[focus]"].contains(line), seen.insert(line).inserted {
+            if ["[layout]", "[focus]", "[shortcuts]"].contains(line), seen.insert(line).inserted {
                 section = String(line.dropFirst().dropLast()) + "."
                 continue
             }
@@ -107,26 +125,49 @@ struct Settings: Equatable, Sendable {
             let value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
             guard seen.insert(key).inserted else { throw error }
 
-            if key == "layout.column_width", value == "\"50%\"" || value == "'50%'" {
-                continue
-            }
-
-            if key.hasPrefix("focus.") {
-                guard result.focus.set(String(key.dropFirst("focus.".count)), value: value) else { throw error }
-
-                continue
-            }
-            guard let number = Int(value) else { throw error }
-
-            switch key {
-            case "poll_interval_ms" where (50 ... 60000).contains(number): result.interval = number
-            case "layout.padding" where (0 ... 128).contains(number): result.padding = number
-            case "layout.gap" where (0 ... 1024).contains(number): result.gap = number
-            case "layout.column_width" where (64 ... 65536).contains(number): result.columnWidth = number
-            default: throw error
-            }
+            try result.set(key, value: value, error: error)
         }
+        guard !result.shortcuts.hasDuplicates else {
+            throw InvalidSetting(errorDescription: "Each shortcut must be unique.")
+        }
+
         return result
+    }
+
+    private mutating func set(_ key: String, value: String, error: InvalidSetting) throws {
+        if key == "layout.column_width", value == "\"50%\"" || value == "'50%'" {
+            return
+        }
+
+        if key == "layout.free_scrolling" {
+            guard let enabled = Bool(value) else { throw error }
+
+            freeScrolling = enabled
+            return
+        }
+
+        if key.hasPrefix("focus.") {
+            guard focus.set(String(key.dropFirst("focus.".count)), value: value) else { throw error }
+
+            return
+        }
+
+        if key.hasPrefix("shortcuts.") {
+            guard shortcuts.set(String(key.dropFirst("shortcuts.".count)), value: value) else {
+                throw error
+            }
+
+            return
+        }
+        guard let number = Int(value) else { throw error }
+
+        switch key {
+        case "poll_interval_ms" where (50 ... 60000).contains(number): interval = number
+        case "layout.padding" where (0 ... 128).contains(number): padding = number
+        case "layout.gap" where (0 ... 1024).contains(number): gap = number
+        case "layout.column_width" where (64 ... 65536).contains(number): columnWidth = number
+        default: throw error
+        }
     }
 }
 
@@ -161,6 +202,34 @@ private extension Settings.Focus {
             guard let milliseconds = Int(value), (0 ... 2000).contains(milliseconds) else { return false }
 
             duration = milliseconds
+        default: return false
+        }
+        return true
+    }
+}
+
+private extension Settings.Shortcuts {
+    mutating func set(_ key: String, value: String) -> Bool {
+        guard let quote = value.first, quote == "'" || quote == "\"", value.last == quote,
+              value.count >= 2 else { return false }
+
+        // Older configurations include Space shortcuts. Drop them on the next save.
+        if key == "move_to_previous_space" || key == "move_to_next_space" { return true }
+
+        let inner = String(value.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+        let parsed: Shortcut?
+
+        if inner.isEmpty {
+            parsed = nil
+        } else if let shortcut = Shortcut(configString: inner) {
+            parsed = shortcut
+        } else {
+            return false
+        }
+
+        switch key {
+        case "previous_window": previousWindow = parsed
+        case "next_window": nextWindow = parsed
         default: return false
         }
         return true

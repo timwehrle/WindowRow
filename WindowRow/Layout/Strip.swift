@@ -2,8 +2,11 @@ import CoreGraphics
 
 struct Strip {
     private(set) var order: [CGWindowID] = []
-    private var focus: CGWindowID?
+    private(set) var focus: CGWindowID?
     private(set) var scroll = 0
+    // A window can still belong to this Space while missing from the visible list.
+    // Keep its slot without reserving screen space or making it a navigation target.
+    private var slots: [CGWindowID] = []
     private var manualScroll = false
     private var defaultStep = 0
     private var defaultWidth = 0
@@ -14,6 +17,7 @@ struct Strip {
     func neighbor(
         of current: CGWindowID?,
         steps: Int,
+        wrapping: Bool = true,
         available: (CGWindowID) -> Bool = { _ in true }
     ) -> CGWindowID? {
         let indices = order.indices.filter { available(order[$0]) }
@@ -26,6 +30,15 @@ struct Strip {
         // neighbor in the requested direction, even when focus is still there.
         let before = indices.prefix { $0 < anchor }.count
         let skip = steps > 0 && !indices.contains(anchor) ? 1 : 0
+
+        if !wrapping {
+            let offset = min(indices.count - 1, max(0, before + steps - skip))
+            let target = indices[offset]
+            guard steps > 0 ? target > anchor : target < anchor else { return nil }
+
+            return order[target]
+        }
+
         let offset = (before + steps % indices.count - skip + indices.count) % indices.count
         return order[indices[offset]]
     }
@@ -79,15 +92,17 @@ struct Strip {
         viewport: Int,
         settings: Settings,
         drag: (id: CGWindowID, center: Int)? = nil,
-        resize: Resize? = nil
+        resize: Resize? = nil,
+        retainMissing: (CGWindowID) -> Bool = { _ in false }
     ) -> Strip {
         // WindowServer reports front-to-back order, which changes whenever focus moves.
         let live = Set(visible)
-        order.removeAll { !live.contains($0) }
-        var known = Set(order)
+        slots.removeAll { !live.contains($0) && !retainMissing($0) }
+        var known = Set(slots)
         for id in visible where known.insert(id).inserted {
-            order.append(id)
+            slots.append(id)
         }
+        order = slots.filter(live.contains)
 
         let column = settings.columnWidth ?? max(64, (viewport - settings.gap) / 2)
         let step = column + settings.gap
@@ -99,7 +114,7 @@ struct Strip {
         }
         defaultWidth = min(viewport, column)
         defaultStep = step
-        widths = widths.filter { live.contains($0.key) }
+        widths = widths.filter { known.contains($0.key) }
 
         if let resize {
             adjustWidths(resize, viewport: viewport)
@@ -118,6 +133,11 @@ struct Strip {
                 return center < midpoint
             }
             order.insert(drag.id, at: slot ?? order.endIndex)
+            var visibleIndex = 0
+            for index in slots.indices where live.contains(slots[index]) {
+                slots[index] = order[visibleIndex]
+                visibleIndex += 1
+            }
             focus = drag.id
         } else if let focused, live.contains(focused) {
             focus = focused

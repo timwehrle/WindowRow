@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Finder-inspired minimalist face (pure filled shapes for clean Icon Composer glass/lighting) -->
+  <g fill="#1D4ED8">
+    <rect x="414" y="456" width="34" height="82" rx="17"/>
+    <rect x="576" y="456" width="34" height="82" rx="17"/>
+    <path d="M 401.6 597.2 Q 512 680 622.4 597.2 A 16 16 0 0 1 641.6 622.8 Q 512 720 382.4 622.8 A 16 16 0 0 1 401.6 597.2 Z"/>
+  </g>
+</svg>

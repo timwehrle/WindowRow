@@ -99,3 +99,43 @@ import Testing
     slide.advance(to: 0.25)
     #expect(slide.position == 1200)
 }
+
+@Test func `outgoing window eases away from the screen edge in both directions`() {
+    let area = DisplayArea(
+        bounds: CGRect(x: 0, y: 0, width: 1624, height: 900),
+        viewport: CGRect(x: 12, y: 36, width: 1600, height: 852)
+    )
+    for direction in [-1, 1] {
+        var slide = Slide(at: 0)
+        slide.aim(at: direction * 806, now: 0, animated: true)
+        let origin = direction > 0 ? 0 : 806
+        var widths: [CGFloat] = []
+        for tick in 0 ... 12 {
+            slide.advance(to: Double(tick) / 60)
+            let frame = area.frame(offset: origin - slide.position, width: 794)
+            widths.append(area.bounds.intersection(frame).width)
+        }
+        let changes = zip(widths, widths.dropFirst()).map(-)
+        #expect(changes[0] < 40)
+        #expect(changes.allSatisfy { (0 ... 120).contains($0) })
+        #expect(widths.last == 1)
+    }
+}
+
+@Test func `focus slides survive delayed display startup and slow window writes`() {
+    var slide = Slide(at: 0)
+    slide.aim(at: 800, now: 0, animated: true)
+    var previous = 0
+    for time in [0.10, 0.12, 0.21, 0.30] {
+        slide.advance(to: time, frameStart: time - 1.0 / 60)
+        #expect(slide.position > previous)
+        #expect(slide.position - previous < 120)
+        previous = slide.position
+    }
+    for tick in 1 ... 12 {
+        let start = 0.30 + Double(tick - 1) / 60
+        slide.advance(to: start + 1.0 / 60, frameStart: start)
+    }
+    #expect(slide.position == 800)
+    #expect(!slide.moving)
+}

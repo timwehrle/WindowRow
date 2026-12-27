@@ -15,6 +15,8 @@ import Testing
     custom.focus.radius = 18
     custom.focus.opacity = 0.65
     custom.focus.duration = 0
+    custom.shortcuts.previousWindow = Shortcut(configString: "cmd+alt+h")
+    custom.shortcuts.nextWindow = Shortcut(configString: "cmd+alt+l")
 
     let toml = custom.serialized()
     #expect(try Settings.parse(toml) == custom)
@@ -22,6 +24,26 @@ import Testing
     #expect(toml.contains("width = 1.5"))
     #expect(toml.contains("opacity = 0.65"))
     #expect(toml.contains("style = \"native\""))
+    #expect(toml.contains("previous_window = \"alt+cmd+h\""))
+}
+
+@Test func `shortcut config parsing and display formatting`() throws {
+    let legacy = try Settings
+        .parse("[shortcuts]\nmove_to_previous_space = 'ctrl+alt+shift+left'\nmove_to_next_space = ''")
+    #expect(legacy == Settings())
+    #expect(!legacy.serialized().contains("move_to_"))
+
+    let parsed = try #require(Shortcut(configString: "Control + Option + Shift + Left"))
+    #expect(parsed.displayString == "⌃⌥⇧←")
+    #expect(parsed.configString == "ctrl+alt+shift+left")
+
+    #expect(Shortcut(configString: "shift+a") == nil)
+    #expect(throws: (any Error).self) {
+        try Settings.parse("[shortcuts]\nnext_window = 'ctrl+alt+left'")
+    }
+    #expect(Shortcut(configString: "left") == nil)
+    #expect(Shortcut(configString: "ctrl+") == nil)
+    #expect(Shortcut(configString: "bogus+left") == nil)
 }
 
 @Test func `saving settings creates missing directories and preserves symlinks`() throws {
@@ -52,4 +74,14 @@ import Testing
     let attributes = try FileManager.default.attributesOfItem(atPath: link.path)
     #expect(attributes[.type] as? FileAttributeType == .typeSymbolicLink)
     #expect(try Settings.parse(String(contentsOf: target, encoding: .utf8)) == settings)
+}
+
+@Test func `free scrolling is opt in and survives saving`() throws {
+    #expect(try !Settings.parse("[layout]\ngap = 8").freeScrolling)
+    let settings = try Settings.parse("[layout]\nfree_scrolling = true")
+    #expect(settings.freeScrolling)
+    #expect(try Settings.parse(settings.serialized()).freeScrolling)
+    #expect(throws: (any Error).self) {
+        try Settings.parse("[layout]\nfree_scrolling = 1")
+    }
 }

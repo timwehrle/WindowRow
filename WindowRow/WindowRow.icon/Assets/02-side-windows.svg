@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Flanking windows peeking in from the left and right edges -->
+  <rect x="-240" y="240" width="440" height="544" rx="76" fill="#FFFFFF" fill-opacity="0.45"/>
+  <rect x="824" y="240" width="440" height="544" rx="76" fill="#FFFFFF" fill-opacity="0.45"/>
+</svg>

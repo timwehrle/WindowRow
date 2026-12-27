@@ -5,7 +5,6 @@ struct FocusRing: Equatable, Sendable {
     let frame: CGRect
 
     func panelFrame(screenTop: CGFloat, width: CGFloat) -> CGRect {
-        // The window masks the center of the backing panel, leaving the expanded edges visible.
         CGRect(x: frame.minX, y: screenTop - frame.maxY, width: frame.width, height: frame.height)
             .insetBy(dx: -width, dy: -width)
     }
@@ -41,7 +40,6 @@ final class FocusPanel {
         let window = panel ?? makePanel(rect)
         panel = window
 
-        // Avoid flashing the solid fill over the new target before reordering.
         if let previous, previous != ring.id { window.orderOut(nil) }
 
         if window.frame != rect {
@@ -56,7 +54,10 @@ final class FocusPanel {
         let workspace = NSWorkspace.shared
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        // The panel and the app can reach the compositor on different frames.
+        // Leave the center transparent even while the target is moving.
+        layer?.borderColor = NSColor.controlAccentColor.cgColor
+        layer?.borderWidth = settings.width
         layer?.cornerRadius = settings.radius + settings.width
         layer?.opacity = workspace.accessibilityDisplayShouldIncreaseContrast ? 1 : Float(settings.opacity)
         CATransaction.commit()

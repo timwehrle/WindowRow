@@ -182,3 +182,32 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
     recovery.finishScan(startedAt: 1.1)
     #expect(recovery.canMove(42, now: 1.1))
 }
+
+@Test func `Space motion during a click cannot reorder columns`() {
+    var drag = Drag(id: 7, initial: initial, started: 0)
+    let shifted = initial.offsetBy(dx: 800, dy: 0)
+    #expect(!drag.moved(to: shifted, continuing: false))
+    drag.didDrag = true
+    #expect(drag.moved(to: shifted, continuing: false))
+    #expect(drag.moved(to: initial, continuing: true))
+}
+
+@Test func `offscreen windows keep their saved positions without a Space membership result`() {
+    let inventory = WindowInventory([[
+        kCGWindowOwnerPID as String: pid_t(12345),
+        kCGWindowNumber as String: CGWindowID(2),
+        kCGWindowIsOnscreen as String: false
+    ]])
+    #expect(inventory.existing.contains(2))
+    #expect(inventory.processes.isEmpty)
+    #expect(inventory.bounds.isEmpty)
+    var strip = Strip()
+    strip.arrange([1, 2, 3], focused: 1, viewport: 800, settings: Settings())
+    strip.arrange(
+        [3, 1], focused: 1, viewport: 800, settings: Settings(),
+        retainMissing: inventory.existing.contains
+    )
+    #expect(strip.order == [1, 3])
+    strip.arrange([2, 3, 1], focused: 1, viewport: 800, settings: Settings())
+    #expect(strip.order == [1, 2, 3])
+}

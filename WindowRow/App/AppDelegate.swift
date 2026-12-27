@@ -4,7 +4,6 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let manager = WindowManager()
-    private var editor: NSWindow?
     private var settingsWindow: NSWindow?
     private var setupWindow: NSWindow?
     private var accessCheck: Task<Void, Never>?
@@ -16,19 +15,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(
             self,
-            selector: #selector(didUnhide(_:)),
-            name: NSWorkspace.didUnhideApplicationNotification,
-            object: nil
-        )
-        workspace.addObserver(
-            self,
             selector: #selector(activated),
             name: NSWorkspace.didActivateApplicationNotification,
             object: nil
         )
-        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification] {
-            workspace.addObserver(self, selector: #selector(refresh), name: name, object: nil)
-        }
+        workspace.addObserver(
+            self,
+            selector: #selector(spaceChanged),
+            name: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil
+        )
+        workspace.addObserver(
+            self,
+            selector: #selector(refresh),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(refresh),
@@ -43,14 +45,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    @objc private func didUnhide(_ notification: Notification) {
-        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
-            manager.workspaces.didUnhide(app)
-        }
+    @objc private func activated() {
+        manager.focusChanged()
     }
 
-    @objc private func activated() {
-        manager.refreshIfIdle()
+    @objc private func spaceChanged() {
+        manager.spaceChanged()
     }
 
     @objc private func refresh() {
@@ -70,24 +70,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 showSetup()
             }
         }
-    }
-
-    func editWorkspace(_ group: Workspace?) {
-        if editor == nil {
-            let view = WorkspaceEditor(manager: manager, group: group) { [weak self] in
-                self?.editor?.close()
-                self?.manager.update()
-            }
-            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-            window.title = group == nil ? "New Workspace" : "Edit Workspace"
-            window.styleMask = [.titled, .closable]
-            window.isReleasedWhenClosed = false
-            window.delegate = self
-            window.center()
-            editor = window
-        }
-        NSApp.activate()
-        editor?.makeKeyAndOrderFront(nil)
     }
 
     func showSettings() {
@@ -140,15 +122,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        if let window = notification.object as? NSWindow {
-            if window === editor {
-                editor = nil
-                return
-            }
-            if window === settingsWindow {
-                settingsWindow = nil
-                return
-            }
+        if let window = notification.object as? NSWindow, window === settingsWindow {
+            settingsWindow = nil
+            return
         }
         accessCheck?.cancel()
         accessCheck = nil

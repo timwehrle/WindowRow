@@ -245,3 +245,37 @@ private extension Strip {
     strip.pan(by: 512)
     #expect(strip.settleFocus(current: 3, viewport: 1012) { _ in true } == nil)
 }
+
+@Test func `temporarily absent windows keep slots and widths without leaving gaps`() {
+    var strip = Strip()
+    let settings = Settings(columnWidth: 400)
+    strip.arrange(
+        [1, 2, 3], focused: 1, viewport: 900, settings: settings,
+        resize: Strip.Resize(id: 2, edge: .right, width: 450)
+    )
+    for _ in 0 ..< 10 {
+        strip.arrange([3, 1], focused: 1, viewport: 900, settings: settings, retainMissing: { $0 == 2 })
+        #expect(strip.positions == [1: 0, 3: 412])
+        #expect(strip.neighbor(of: 1, steps: 1) == 3)
+    }
+    strip.arrange([3, 1, 2], focused: 1, viewport: 900, settings: settings)
+    #expect(strip.order == [1, 2, 3])
+    #expect(strip.width(of: 2) == 450)
+
+    strip.arrange([1, 3], focused: 1, viewport: 900, settings: settings)
+    strip.arrange([1, 2, 3], focused: 1, viewport: 900, settings: settings)
+    #expect(strip.order == [1, 3, 2])
+    #expect(strip.width(of: 2) == 400)
+}
+
+@Test func `focus scrolling stops at the edges while keyboard cycling wraps`() {
+    var strip = Strip()
+    strip.arrange([1, 2, 3], focused: 2, viewport: 900, settings: Settings())
+    #expect(strip.neighbor(of: nil, steps: 1, wrapping: false) == 3)
+    #expect(strip.neighbor(of: 1, steps: -1, wrapping: false) == nil)
+    #expect(strip.neighbor(of: 3, steps: 1, wrapping: false) == nil)
+    #expect(strip.neighbor(of: 3, steps: 1) == 1)
+    #expect(strip.neighbor(of: 2, steps: -5, wrapping: false) == 1)
+    #expect(strip.neighbor(of: 1, steps: 1, wrapping: false) { $0 != 2 } == 3)
+    #expect(strip.neighbor(of: 2, steps: 1, wrapping: false) { $0 == 1 } == nil)
+}
