@@ -1,0 +1,9 @@
+# Time between desktop checks, in milliseconds
+poll_interval_ms = 500
+
+# Split the available width after padding and the gap.
+# For a fixed width, use an integer in points, e.g. column_width = 700.
+[layout]
+column_width = "50%"
+gap = 6
+padding = 6
