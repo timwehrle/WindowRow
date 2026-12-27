@@ -2,7 +2,7 @@ import Foundation
 
 struct Settings: Equatable, Sendable {
     struct Focus: Equatable, Sendable {
-        enum Style: String, Sendable { case native, border }
+        enum Style: String, CaseIterable, Sendable { case native, border }
 
         var style = Style.border
         var width = 2.0
@@ -17,13 +17,17 @@ struct Settings: Equatable, Sendable {
     var gap = 12
     var columnWidth: Int?
 
-    @concurrent
-    static func load() async throws -> Settings {
+    static var fileURL: URL {
         let path = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
         let base =
             path.flatMap { $0.hasPrefix("/") ? URL(filePath: $0) : nil }
                 ?? URL.homeDirectory.appending(path: ".config")
-        let file = base.appending(path: "windowrow/config.toml")
+        return base.appending(path: "windowrow/config.toml")
+    }
+
+    @concurrent
+    static func load() async throws -> Settings {
+        let file = fileURL
 
         do {
             return try parse(String(contentsOf: file, encoding: .utf8))
@@ -32,6 +36,46 @@ struct Settings: Equatable, Sendable {
         } catch {
             throw InvalidSetting(errorDescription: "\(file.path): \(error.localizedDescription)")
         }
+    }
+
+    func serialized() -> String {
+        let widthValue = columnWidth.map(String.init) ?? "\"50%\""
+        return """
+        poll_interval_ms = \(interval)
+
+        [layout]
+        column_width = \(widthValue)
+        gap = \(gap)
+        padding = \(padding)
+
+        [focus]
+        style = "\(focus.style.rawValue)"
+        width = \(Self.formatNumber(focus.width))
+        radius = \(Self.formatNumber(focus.radius))
+        opacity = \(Self.formatNumber(focus.opacity))
+        duration = \(focus.duration)
+        """ + "\n"
+    }
+
+    func save(to url: URL = Settings.fileURL) throws {
+        // Resolve symlinks so dotfile managers (e.g. stow) keep their link intact.
+        let destination = url.resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try serialized().write(to: destination, atomically: true, encoding: .utf8)
+    }
+
+    private static func formatNumber(_ value: Double) -> String {
+        let rounded = (value * 100).rounded() / 100
+        if rounded.rounded() == rounded {
+            return String(Int(rounded))
+        }
+        var text = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), rounded)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text
     }
 
     private struct InvalidSetting: LocalizedError {

@@ -1,0 +1,55 @@
+import Foundation
+import Testing
+
+@Test func `serialized settings round-trip through parse`() throws {
+    let defaults = Settings()
+    #expect(try Settings.parse(defaults.serialized()) == defaults)
+
+    var custom = Settings()
+    custom.interval = 250
+    custom.padding = 8
+    custom.gap = 16
+    custom.columnWidth = 720
+    custom.focus.style = .native
+    custom.focus.width = 1.5
+    custom.focus.radius = 18
+    custom.focus.opacity = 0.65
+    custom.focus.duration = 0
+
+    let toml = custom.serialized()
+    #expect(try Settings.parse(toml) == custom)
+    #expect(toml.contains("column_width = 720"))
+    #expect(toml.contains("width = 1.5"))
+    #expect(toml.contains("opacity = 0.65"))
+    #expect(toml.contains("style = \"native\""))
+}
+
+@Test func `saving settings creates missing directories and preserves symlinks`() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appending(path: "WindowRowSettingsTests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    var settings = Settings()
+    settings.gap = 20
+    settings.focus.width = 3.5
+
+    let direct = root.appending(path: "nested/windowrow/config.toml")
+    try settings.save(to: direct)
+    let loaded = try Settings.parse(String(contentsOf: direct, encoding: .utf8))
+    #expect(loaded == settings)
+
+    let target = root.appending(path: "dotfiles/config.toml")
+    try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Settings().serialized().write(to: target, atomically: true, encoding: .utf8)
+
+    let link = root.appending(path: "linked/config.toml")
+    try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+    settings.padding = 24
+    try settings.save(to: link)
+
+    let attributes = try FileManager.default.attributesOfItem(atPath: link.path)
+    #expect(attributes[.type] as? FileAttributeType == .typeSymbolicLink)
+    #expect(try Settings.parse(String(contentsOf: target, encoding: .utf8)) == settings)
+}

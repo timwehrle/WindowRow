@@ -34,6 +34,7 @@
           "exclusions": [
             "App/AppDelegate.swift",
             "App/ManagerMenu.swift",
+            "App/SettingsView.swift",
             "App/SetupView.swift",
             "App/WindowRowApp.swift",
             "Assets.xcassets",

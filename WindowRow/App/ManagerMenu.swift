@@ -56,6 +56,8 @@ struct ManagerMenu: View {
             Button("Resume Window Row", action: delegate.start)
         }
         Divider()
+        Button("Settings…", action: delegate.showSettings)
+            .keyboardShortcut(",")
         Button("About Window Row", action: showAboutPanel)
         Button("Quit Window Row", action: quit)
             .keyboardShortcut("q")

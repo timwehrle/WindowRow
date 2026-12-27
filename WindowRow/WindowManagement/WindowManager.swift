@@ -18,7 +18,7 @@ final class WindowManager {
     private(set) var state = State.setup
 
     private var polling: Task<Void, Never>?
-    private var settings = Settings()
+    private(set) var settings = Settings()
     private let desktop = Desktop()
     private let focusPanel = FocusPanel()
     private var worker: (task: Task<Void, Never>, interruptible: Bool)?
@@ -90,11 +90,31 @@ final class WindowManager {
             }
         }
 
-        let interval = settings.interval
         state = .running
         update()
         guard state == .running else { return }
 
+        startPolling()
+    }
+
+    func applySettings(_ updated: Settings) throws {
+        guard updated != settings else { return }
+
+        try updated.save()
+        let intervalChanged = updated.interval != settings.interval
+        settings = updated
+
+        guard state == .running else { return }
+
+        if intervalChanged {
+            startPolling()
+        }
+        update()
+    }
+
+    private func startPolling() {
+        polling?.cancel()
+        let interval = settings.interval
         // Recover from missed notifications and apps without AX observer support.
         polling = Task { [weak self] in
             while !Task.isCancelled {
