@@ -4,7 +4,25 @@ import Foundation
 struct WindowRecovery {
     private var retryAfter: [pid_t: TimeInterval] = [:]
 
-    /// A busy app during activation or animation gets a fresh probe as
+    private var frameRetry: [pid_t: TimeInterval] = [:]
+
+    func canMove(_ pid: pid_t, now: TimeInterval) -> Bool {
+        !isWaiting(pid) && now >= (frameRetry[pid] ?? now)
+    }
+
+    mutating func missedFrame(_ pid: pid_t, now: TimeInterval) {
+        if frameRetry[pid] == nil {
+            frameRetry[pid] = now + 0.016
+        } else {
+            deferUntilScan(pid, now: now)
+        }
+    }
+
+    mutating func moved(_ pid: pid_t) {
+        frameRetry[pid] = nil
+    }
+
+    /// A repeatedly busy app gets a fresh probe as
     /// soon as the gesture settles. Keep an existing longer timeout intact.
     mutating func deferUntilScan(_ pid: pid_t, now: TimeInterval) {
         retryAfter[pid] = max(retryAfter[pid] ?? now, now)
@@ -22,6 +40,7 @@ struct WindowRecovery {
 
     /// Only a new scan may resume writes, using fresh AX handles and geometry.
     mutating func finishScan(startedAt now: TimeInterval) {
+        frameRetry.removeAll()
         retryAfter = retryAfter.filter { $0.value > now }
     }
 

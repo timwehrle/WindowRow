@@ -9,6 +9,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var accessCheck: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(activated), name: .windowFocusChanged, object: nil
+        )
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(
             self,

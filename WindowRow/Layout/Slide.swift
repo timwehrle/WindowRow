@@ -22,12 +22,14 @@ struct Slide {
         if !animated {
             self = Slide(at: target)
         } else if target != destination {
+            let speed = moving ? velocity(at: now) : 0
             origin = position
             destination = target
             start = now
             duration = abs(destination - origin) < 120 ? 0.095 : 0.18
             // A slope of three gives keyboard navigation its cubic ease-out.
-            initialSlope = 3 * Double(destination - origin)
+            let limit = 3 * Double(destination - origin)
+            initialSlope = speed * limit > 0 ? min(abs(limit), abs(speed * duration)) * (limit > 0 ? 1 : -1) : limit
         }
     }
 
@@ -40,15 +42,19 @@ struct Slide {
 
         // Match the previous curve's velocity at the tick boundary. Limit the
         // new slope to keep the curve monotone, dropping momentum on reversal.
-        let progress = progress(at: frameStart)
-        let slope = 6 * Double(destination - origin) * progress + initialSlope * (1 - 3 * progress)
-        let velocity = moving ? (1 - progress) * slope / duration : 0
+        let velocity = moving ? velocity(at: frameStart) : 0
         origin = position
         destination = target
         start = frameStart
         duration = 0.095
         let limit = 3 * Double(destination - origin)
         initialSlope = min(max(0, limit), max(min(0, limit), velocity * duration))
+    }
+
+    private func velocity(at time: TimeInterval) -> Double {
+        let progress = progress(at: time)
+        let slope = 6 * Double(destination - origin) * progress + initialSlope * (1 - 3 * progress)
+        return (1 - progress) * slope / duration
     }
 
     private func progress(at time: TimeInterval) -> Double {

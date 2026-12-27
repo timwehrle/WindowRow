@@ -167,3 +167,18 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
     #expect(!recovery.canScan(42, now: 1.25))
     #expect(recovery.isWaiting(42))
 }
+
+@Test func `a busy app can catch up during a slide but repeated stalls wait for a scan`() {
+    var recovery = WindowRecovery()
+    recovery.missedFrame(42, now: 1)
+    #expect(!recovery.canMove(42, now: 1.008))
+    #expect(recovery.canMove(43, now: 1.008))
+    #expect(recovery.canMove(42, now: 1.02))
+    recovery.moved(42)
+    recovery.missedFrame(42, now: 1.04)
+    #expect(recovery.canMove(42, now: 1.06))
+    recovery.missedFrame(42, now: 1.06)
+    #expect(!recovery.canMove(42, now: 1.1))
+    recovery.finishScan(startedAt: 1.1)
+    #expect(recovery.canMove(42, now: 1.1))
+}

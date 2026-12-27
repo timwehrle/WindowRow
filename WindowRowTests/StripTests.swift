@@ -226,3 +226,22 @@ private extension Strip {
         #expect(strip.width(of: 1) == 300)
     }
 }
+
+@Test func `scrolling keeps partial focus then selects the most visible column without snapping`() {
+    var strip = Strip()
+    let settings = Settings(columnWidth: 700)
+    strip.arrange([1, 2, 3], focused: 1, viewport: 900, settings: settings)
+    strip.pan(by: 699)
+    #expect(strip.settleFocus(current: 1, viewport: 900) { _ in true } == nil)
+    strip.pan(by: 201)
+    #expect(strip.settleFocus(current: 1, viewport: 900) { _ in true } == 2)
+    strip.arrange([2, 1, 3], focused: 2, viewport: 900, settings: settings)
+    #expect(strip.scroll == 900)
+}
+
+@Test func `scrolling does not override an external change of focus`() {
+    var strip = Strip()
+    strip.arrange([1, 2, 3], focused: 1, viewport: 1012, settings: Settings())
+    strip.pan(by: 512)
+    #expect(strip.settleFocus(current: 3, viewport: 1012) { _ in true } == nil)
+}

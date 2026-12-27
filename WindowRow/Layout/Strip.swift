@@ -35,6 +35,27 @@ struct Strip {
         scroll = min(end, max(0, scroll + delta))
     }
 
+    /// Change focus only after the current column has left the viewport.
+    /// Keep the user's scroll offset when macOS confirms the new focus.
+    mutating func settleFocus(current: CGWindowID, viewport: Int, available: (CGWindowID) -> Bool) -> CGWindowID? {
+        guard manualScroll, current == focus, let index = order.firstIndex(of: current) else { return nil }
+
+        func overlap(_ index: Int) -> Int {
+            let left = offsets[index] - scroll
+            return min(viewport, left + width(of: order[index])) - max(0, left)
+        }
+        guard overlap(index) <= 0 else { return nil }
+
+        let candidates = order.indices.filter { overlap($0) > 0 && available(order[$0]) }
+        guard let best = candidates.max(by: {
+            let first = overlap($0), second = overlap($1)
+            return first == second ? abs($0 - index) > abs($1 - index) : first < second
+        }) else { return nil }
+
+        focus = order[best]
+        return focus
+    }
+
     struct Resize {
         enum Edge { case left, right }
 

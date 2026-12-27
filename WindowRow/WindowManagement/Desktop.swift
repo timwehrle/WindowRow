@@ -94,7 +94,7 @@ private extension AXUIElement {
         return (id, best.key)
     }
 
-    func activate(pid: pid_t, frontmost: pid_t?) throws(AXTimeout) {
+    func activate(app: AXUIElement, bringForward: Bool) throws(AXTimeout) {
         AXUIElementSetMessagingTimeout(self, 0.1)
         defer { AXUIElementSetMessagingTimeout(self, 0.03) }
 
@@ -102,9 +102,7 @@ private extension AXUIElement {
         // through unsupported actions, stopping on a communication timeout.
         _ = try succeeded(AXUIElementSetAttributeValue(self, kAXMainAttribute as CFString, kCFBooleanTrue))
 
-        if pid != frontmost, !Task.isCancelled {
-            let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, 0.1)
+        if bringForward, !Task.isCancelled {
             _ = try succeeded(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue))
         }
 
@@ -132,6 +130,35 @@ private struct VisibleWindows {
     var bounds: [CGWindowID: CGRect] = [:]
     var owners: [CGWindowID: pid_t] = [:]
     var processes: [pid_t] = []
+}
+
+struct FocusTarget: Sendable {
+    let id: CGWindowID
+    let pid: pid_t
+}
+
+/// Resolve a separate AX handle so activation never changes a frame writer's timeout.
+actor WindowFocus {
+    func activate(_ target: FocusTarget, frontmost: pid_t?) {
+        guard !Task.isCancelled else { return }
+
+        let app = AXUIElementCreateApplication(target.pid)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        do {
+            guard let items = try app.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return }
+
+            for window in items {
+                guard !Task.isCancelled else { return }
+
+                if try window.windowID() == target.id, !Task.isCancelled {
+                    try window.activate(app: app, bringForward: target.pid != frontmost)
+                    return
+                }
+            }
+        } catch {
+            log.debug("Activation timed out for process \(target.pid)")
+        }
+    }
 }
 
 /// Owns the window handles and serializes scans and frames off the UI thread.
@@ -167,43 +194,21 @@ actor Desktop {
 
     func cycle(
         steps: Int,
-        frontmost: pid_t?,
         fallback: CGDirectDisplayID,
         animated: Bool,
         settings: Settings
-    ) -> CGDirectDisplayID? {
+    ) -> (display: CGDirectDisplayID, target: FocusTarget)? {
         guard !Task.isCancelled else { return nil }
 
-        var current = focusedWindow
-
-        if let frontmost, !recovery.isWaiting(frontmost) {
-            let app = AXUIElementCreateApplication(frontmost)
-            AXUIElementSetMessagingTimeout(app, 0.1)
-
-            do {
-                if let id = try focusedID(in: app), windows[id] != nil {
-                    current = id
-                }
-            } catch {
-                deferUntilScan(frontmost)
-            }
-        }
+        let current = focusedWindow
         let display = current.flatMap { id in groups.first { $0.value.contains(id) }?.key } ?? fallback
         guard let id = strips[display]?.neighbor(of: current, steps: steps, available: canActivate),
-              let window = windows[id], let pid = owners[id], !Task.isCancelled
+              let pid = owners[id], !Task.isCancelled
         else { return nil }
-
-        do {
-            try window.activate(pid: pid, frontmost: frontmost)
-        } catch {
-            deferUntilScan(pid)
-            return nil
-        }
-        guard !Task.isCancelled else { return nil }
 
         focusedWindow = id
         layout(display, settings: settings, focused: id, animated: animated)
-        return display
+        return (display, FocusTarget(id: id, pid: pid))
     }
 
     /// Never query other processes or rebuild window order on the frame path.
@@ -307,9 +312,9 @@ actor Desktop {
         screens: [CGDirectDisplayID: DisplayArea],
         frontmost: pid_t?,
         settings: Settings,
-        drag: Drag?,
+        interaction: (drag: Drag?, scrolled: CGDirectDisplayID?),
         animated: Bool
-    ) -> (apps: [pid_t], motion: CGDirectDisplayID?)? {
+    ) -> (apps: [pid_t], motion: CGDirectDisplayID?, target: FocusTarget?)? {
         let start = CACurrentMediaTime()
         defer {
             let elapsed = CACurrentMediaTime() - start
@@ -320,6 +325,7 @@ actor Desktop {
         }
         guard let visible = visibleWindows() else { return nil }
 
+        let drag = interaction.drag
         let resize = resizingWindow(for: drag, in: visible.bounds)
 
         if let resize, drag?.held == true {
@@ -370,7 +376,19 @@ actor Desktop {
                 animated: animated && moving == nil && resize == nil
             )
         }
-        return (scan.managed, slides.first { $0.value.moving }?.key)
+        let target = settleFocus(on: interaction.scrolled, current: scan.focused)
+        return (scan.managed, slides.first { $0.value.moving }?.key, target)
+    }
+
+    private func settleFocus(on display: CGDirectDisplayID?, current: CGWindowID?) -> FocusTarget? {
+        guard let display, let area = screens[display], let current, current == focusedWindow,
+              var strip = strips[display],
+              let id = strip.settleFocus(current: current, viewport: Int(area.viewport.width), available: canActivate),
+              let pid = owners[id] else { return nil }
+
+        strips[display] = strip
+        focusedWindow = id
+        return FocusTarget(id: id, pid: pid)
     }
 
     private func layout(
@@ -413,7 +431,7 @@ actor Desktop {
         var moves: [FrameMove] = []
         for (index, id) in strip.order.enumerated() where id != excluding {
             guard !Task.isCancelled else { return }
-            guard let window = windows[id], let pid = owners[id], !recovery.isWaiting(pid),
+            guard let window = windows[id], let pid = owners[id], recovery.canMove(pid, now: CACurrentMediaTime()),
                   var placement = placements[id] else { continue }
 
             let frame = screen.frame(
@@ -446,13 +464,15 @@ actor Desktop {
         }
 
         let results = FrameMove.perform(moves)
+        let stalled = Set(moves.filter { results[$0.id] == .cannotComplete }.map(\.pid))
         for move in moves {
             guard let result = results[move.id] else { continue }
 
             if result == .success {
+                if !stalled.contains(move.pid) { recovery.moved(move.pid) }
                 placements[move.id]?.recordPosition(move.point)
             } else if result == .cannotComplete {
-                deferUntilScan(move.pid)
+                recovery.missedFrame(move.pid, now: CACurrentMediaTime())
             } else {
                 checkMove(result, id: move.id, pid: move.pid)
             }
@@ -465,11 +485,6 @@ actor Desktop {
         } else if result != .success {
             log.debug("Window \(id) move failed with AX error \(result.rawValue)")
         }
-    }
-
-    private func deferUntilScan(_ pid: pid_t) {
-        recovery.deferUntilScan(pid, now: CACurrentMediaTime())
-        log.debug("Process \(pid) was busy during navigation, retrying on the next scan")
     }
 
     private func timedOut(_ pid: pid_t) {

@@ -26,6 +26,10 @@ final class WindowManager {
     @ObservationIgnored private var displayLink: CADisplayLink?
     @ObservationIgnored private var frameTask: Task<Void, Never>?
     private var navigation: Task<Void, Never>?
+    private let focus = WindowFocus()
+    private let observer = FocusObserver()
+    private var activation: Task<Void, Never>?
+    private var scrolled: CGDirectDisplayID?
     private var steps = 0
     @ObservationIgnored private var direct: Set<CGDirectDisplayID> = []
     @ObservationIgnored private var lastScroll = 0.0
@@ -90,7 +94,7 @@ final class WindowManager {
         update()
         guard state == .running else { return }
 
-        // Activation notifications miss window changes within a single application.
+        // Recover from missed notifications and apps without AX observer support.
         polling = Task { [weak self] in
             while !Task.isCancelled {
                 do {
@@ -103,12 +107,25 @@ final class WindowManager {
         }
     }
 
+    private func activate(_ target: FocusTarget) {
+        activation?.cancel()
+        activation = Task { [weak self, focus] in
+            let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            await focus.activate(target, frontmost: pid)
+            guard let self, !Task.isCancelled else { return }
+
+            activation = nil
+            refreshIfIdle()
+        }
+    }
+
     @discardableResult
     func cycle(_ direction: Int) -> Bool {
         guard state == .running, drag == nil, !areas.isEmpty,
               let fallback = NSScreen.main?.displayID ?? areas.keys.first
         else { return false }
 
+        scrolled = nil
         steps += direction
         guard navigation == nil else { return true }
 
@@ -123,18 +140,17 @@ final class WindowManager {
             while steps != 0, !Task.isCancelled {
                 let count = steps
                 steps = 0
-                let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-                let display = await desktop.cycle(
+                let selection = await desktop.cycle(
                     steps: count,
-                    frontmost: pid,
                     fallback: fallback,
                     animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                     settings: settings
                 )
                 guard !Task.isCancelled else { return }
 
-                if let display {
-                    startFrames(on: display)
+                if let selection {
+                    startFrames(on: selection.display)
+                    activate(selection.target)
                 }
             }
             navigation = nil
@@ -167,6 +183,7 @@ extension WindowManager {
         if precise {
             direct.insert(display)
         }
+        scrolled = display
         lastScroll = CACurrentMediaTime()
         startFrames(on: display)
     }
@@ -245,7 +262,7 @@ extension WindowManager {
             state = .setup
             return
         }
-        guard navigation == nil else { return }
+        guard navigation == nil, activation == nil else { return }
 
         let padding = Double(settings.padding)
 
@@ -268,18 +285,21 @@ extension WindowManager {
 
         let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        Task { [observer] in await observer.observe(pid) }
+        let settled = displayLink == nil ? scrolled : nil
         let task = Task { [desktop, settings, drag, areas, weak self] in
             let snapshot = await desktop.tile(
                 screens: areas,
                 frontmost: pid,
                 settings: settings,
-                drag: drag,
+                interaction: (drag, settled),
                 animated: animated
             )
             guard let self, !Task.isCancelled else { return }
 
             if let snapshot {
                 workspaces.refresh(snapshot.apps)
+                finishScroll(on: settled, target: snapshot.target)
 
                 if let display = snapshot.motion {
                     startFrames(on: display)
@@ -298,6 +318,14 @@ extension WindowManager {
         if drag?.held == false {
             drag = nil
         }
+    }
+
+    private func finishScroll(on display: CGDirectDisplayID?, target: FocusTarget?) {
+        guard let display, display == scrolled, displayLink == nil else { return }
+
+        scrolled = nil
+
+        if let target { activate(target) }
     }
 
     private func handleMouse(_ event: NSEvent) {
@@ -323,6 +351,9 @@ extension WindowManager {
         displayLink = nil
         frameTask?.cancel()
         frameTask = nil
+        activation?.cancel()
+        activation = nil
+        scrolled = nil
         navigation?.cancel()
         navigation = nil
         steps = 0
@@ -336,6 +367,7 @@ extension WindowManager {
     func pause() {
         guard state == .running else { return }
 
+        Task { [observer] in await observer.observe(nil) }
         polling?.cancel()
         polling = nil
         cancelWork()

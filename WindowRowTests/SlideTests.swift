@@ -85,3 +85,17 @@ import Testing
     #expect(slide.position == 37)
     #expect(!slide.moving)
 }
+
+@Test func `repeated keyboard navigation preserves speed across a new destination`() {
+    var slide = Slide(at: 0)
+    slide.aim(at: 600, now: 0, animated: true)
+    slide.advance(to: 0.059)
+    let before = slide.position
+    slide.advance(to: 0.060)
+    let boundary = slide.position
+    slide.aim(at: 1200, now: 0.060, animated: true)
+    slide.advance(to: 0.061)
+    #expect(abs((slide.position - boundary) - (boundary - before)) <= 2)
+    slide.advance(to: 0.25)
+    #expect(slide.position == 1200)
+}
