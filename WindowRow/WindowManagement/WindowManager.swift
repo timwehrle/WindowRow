@@ -152,6 +152,7 @@ final class WindowManager {
                 if let selection {
                     startFrames(on: selection.display)
                     activate(selection.target)
+                    workspaces.updateStack(order: selection.order)
                 }
             }
             navigation = nil
@@ -302,7 +303,7 @@ extension WindowManager {
 
             if let snapshot {
                 focusPanel.apply(snapshot.ring, settings: settings.focus, reorder: true)
-                workspaces.refresh(snapshot.apps)
+                workspaces.refresh(snapshot.apps, order: snapshot.order)
                 finishScroll(on: settled, target: snapshot.target)
 
                 if let display = snapshot.motion {

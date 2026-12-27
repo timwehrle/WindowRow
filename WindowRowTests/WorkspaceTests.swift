@@ -44,3 +44,20 @@ import Testing
     #expect(store.active == nil)
     #expect(store.message?.contains("Review") == true)
 }
+
+@Test func `moving focus right slides the front icon left and brings its neighbor to center`() {
+    let apps = ["a", "b", "c"]
+    let first = IconRow(apps: apps, focused: 0)
+    let second = IconRow(apps: apps, focused: 1)
+    let middle = first.sliding(to: second, progress: 0.5)
+    #expect(middle.positions == ["a": -0.5, "b": 0.5, "c": 1.5])
+    #expect(second.positions == ["a": -1, "b": 0, "c": 1])
+    #expect(middle.sliding(to: first, progress: 0) == middle)
+    #expect(middle.sliding(to: first, progress: 0.5).positions["a"] == -0.25)
+    #expect(middle.sliding(to: first, progress: 1) == first)
+}
+
+@Test func `several windows from the same app share one icon`() {
+    let row = IconRow(apps: ["a", "b", "b", "a", "c"], focused: 2)
+    #expect(row.positions == ["a": -1, "b": 0, "c": 1])
+}

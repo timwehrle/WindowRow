@@ -198,12 +198,27 @@ actor Desktop {
         return windows[id] != nil && !recovery.isWaiting(pid)
     }
 
+    struct AppOrder: Sendable {
+        let pids: [pid_t]
+        let index: Int
+    }
+
+    private func appOrder() -> AppOrder? {
+        guard let focusedWindow, let strip = strips.values.first(where: { $0.order.contains(focusedWindow) }),
+              let index = strip.order.firstIndex(of: focusedWindow) else { return nil }
+
+        let pids = strip.order.compactMap { owners[$0] }
+        guard pids.count == strip.order.count else { return nil }
+
+        return AppOrder(pids: pids, index: index)
+    }
+
     func cycle(
         steps: Int,
         fallback: CGDirectDisplayID,
         animated: Bool,
         settings: Settings
-    ) -> (display: CGDirectDisplayID, target: FocusTarget)? {
+    ) -> (display: CGDirectDisplayID, target: FocusTarget, order: AppOrder?)? {
         guard !Task.isCancelled else { return nil }
 
         let current = focusedWindow
@@ -214,7 +229,7 @@ actor Desktop {
 
         focusedWindow = id
         layout(display, settings: settings, focused: id, animated: animated)
-        return (display, FocusTarget(id: id, pid: pid))
+        return (display, FocusTarget(id: id, pid: pid), appOrder())
     }
 
     /// Never query other processes or rebuild window order on the frame path.
@@ -316,6 +331,7 @@ actor Desktop {
 
     struct Snapshot {
         let apps: [pid_t]
+        let order: AppOrder?
         let motion: CGDirectDisplayID?
         let target: FocusTarget?
         let ring: FocusRing?
@@ -392,6 +408,7 @@ actor Desktop {
         let target = settleFocus(on: interaction.scrolled, current: scan.focused)
         return Snapshot(
             apps: scan.managed,
+            order: appOrder(),
             motion: slides.first { $0.value.moving }?.key,
             target: target,
             ring: drag?.held == true ? nil : focusRing()

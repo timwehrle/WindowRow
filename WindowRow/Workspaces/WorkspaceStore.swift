@@ -12,7 +12,9 @@ final class WorkspaceStore {
     private var managed: [NSRunningApplication] = []
     private var hidden: Set<NSRunningApplication> = []
     @ObservationIgnored private var iconTransition: Task<Void, Never>?
-    private var iconIDs: [String] = []
+    @ObservationIgnored private var icons: [String: NSImage] = [:]
+    @ObservationIgnored private var row = IconRow(apps: [], focused: 0)
+    @ObservationIgnored private var destination = IconRow(apps: [], focused: 0)
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -53,12 +55,12 @@ final class WorkspaceStore {
         }
     }
 
-    func refresh(_ pids: [pid_t]) {
+    func refresh(_ pids: [pid_t], order: Desktop.AppOrder?) {
         if managed.map(\.processIdentifier) != pids {
             managed = pids.compactMap { NSRunningApplication(processIdentifier: $0) }
         }
         hidden = hidden.filter { !$0.isTerminated }
-        updateStack()
+        updateStack(order: order)
     }
 
     func didUnhide(_ app: NSRunningApplication) {
@@ -102,42 +104,49 @@ final class WorkspaceStore {
             hidden.removeAll()
         }
         active = group
-        updateStack()
+        updateStack(order: nil)
     }
 
-    private func updateStack() {
-        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        var seen = Set<String>()
-        let apps = active?.orderedApps(frontmost: front) ?? managed.compactMap(\.bundleIdentifier)
-        let ids = Array(apps.filter { seen.insert($0).inserted }.prefix(3))
-        guard ids != iconIDs else { return }
-
-        iconIDs = ids
-        let icons = ids.compactMap { id -> NSImage? in
-            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first,
-               let icon = app.icon
-            {
-                return icon
+    func updateStack(order: Desktop.AppOrder?) {
+        if let order {
+            let bundles = managed.reduce(into: [pid_t: String]()) { result, app in
+                result[app.processIdentifier] = app.bundleIdentifier
             }
-            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else {
-                return nil
-            }
+            let apps = order.pids.compactMap { bundles[$0] }
 
-            return NSWorkspace.shared.icon(forFile: url.path)
+            if apps.count == order.pids.count {
+                transition(to: IconRow(apps: apps, focused: order.index))
+                return
+            }
         }
-        transition(to: Self.iconStack(icons))
+
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let apps = active?.orderedApps(frontmost: front) ?? managed.compactMap(\.bundleIdentifier)
+        transition(to: IconRow(apps: apps, focused: 0))
     }
 
-    private func transition(to next: NSImage?) {
+    private func transition(to next: IconRow) {
+        guard next != destination else { return }
+
+        destination = next
         iconTransition?.cancel()
         iconTransition = nil
-        guard let current = stack, let next, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            stack = next
+        for id in next.positions.keys where icons[id] == nil {
+            if let icon = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.icon {
+                icons[id] = icon
+            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                icons[id] = NSWorkspace.shared.icon(forFile: url.path)
+            }
+        }
+
+        guard !row.positions.isEmpty, !next.positions.isEmpty,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        else {
+            draw(next)
             return
         }
 
-        // MenuBarExtra consumes a single image. Blend from the last displayed
-        // frame so another focus change can interrupt the transition.
+        let current = row
         iconTransition = Task { [weak self] in
             let start = CACurrentMediaTime()
             while !Task.isCancelled {
@@ -146,44 +155,40 @@ final class WorkspaceStore {
                 } catch { return }
                 guard let self, !Task.isCancelled else { return }
 
-                let progress = (CACurrentMediaTime() - start) / 0.16
-                guard progress < 1 else {
-                    stack = next
+                let progress = min(1, (CACurrentMediaTime() - start) / 0.18)
+                draw(current.sliding(to: next, progress: 1 - pow(1 - progress, 3)))
+
+                if progress >= 1 {
                     iconTransition = nil
                     return
                 }
-
-                let amount = progress * progress * (3 - 2 * progress)
-                stack = Self.blend(current, next, amount: amount)
             }
         }
     }
 
-    private static func blend(_ from: NSImage, _ to: NSImage, amount: Double) -> NSImage {
-        let width = from.size.width + (to.size.width - from.size.width) * amount
-        let size = NSSize(width: width.rounded(), height: 20)
-        return NSImage(size: size, flipped: false) { _ in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+    private func draw(_ frame: IconRow) {
+        row = frame
 
-            // Isolate additive blending from the menu bar background. Pixels
-            // common to both stacks stay fully opaque throughout the fade.
-            context.beginTransparencyLayer(auxiliaryInfo: nil)
-            from.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1 - amount)
-            to.draw(at: .zero, from: .zero, operation: .plusLighter, fraction: amount)
-            context.endTransparencyLayer()
-            return true
+        if frame == destination {
+            icons = icons.filter { frame.positions[$0.key] != nil }
         }
-    }
+        let items = frame.positions.compactMap { id, position in
+            icons[id].map { (icon: $0, position: position) }
+        }.sorted { abs($0.position) > abs($1.position) }
+        guard !items.isEmpty else {
+            stack = nil
+            return
+        }
 
-    static func iconStack(_ icons: [NSImage]) -> NSImage? {
-        guard !icons.isEmpty else { return nil }
-
-        let size = NSSize(width: 20 + 6 * (icons.count - 1), height: 20)
-        return NSImage(size: size, flipped: false) { _ in
-            for (index, icon) in icons.enumerated().reversed() {
-                let inset = CGFloat(index)
-                let frame = CGRect(x: inset * 7, y: inset, width: 20 - 2 * inset, height: 20 - 2 * inset)
-                icon.draw(in: frame)
+        // MenuBarExtra accepts one image. Keep its width stable as icons move
+        // through the center, drawing the nearest icon last.
+        stack = NSImage(size: NSSize(width: 40, height: 20), flipped: false) { _ in
+            for (icon, position) in items {
+                let distance = abs(position)
+                let size = 20 - 4 * min(1, distance)
+                let x = 20 + 12 * position - size / 2
+                let rect = CGRect(x: x, y: (20 - size) / 2, width: size, height: size)
+                icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: min(1, 2 - distance))
             }
             return true
         }
