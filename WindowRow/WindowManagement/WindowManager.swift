@@ -20,7 +20,7 @@ final class WindowManager {
     private var polling: Task<Void, Never>?
     private var settings = Settings()
     private let desktop = Desktop()
-    private var worker: Task<Void, Never>?
+    private var worker: (task: Task<Void, Never>, interruptible: Bool)?
     private var pending = false
 
     @ObservationIgnored private var displayLink: CADisplayLink?
@@ -112,7 +112,7 @@ final class WindowManager {
         steps += direction
         guard navigation == nil else { return true }
 
-        worker?.cancel()
+        worker?.task.cancel()
         worker = nil
         pending = false
         deltas.removeAll()
@@ -155,6 +155,13 @@ extension WindowManager {
               let display = areas.first(where: { $0.value.bounds.contains(point) })?.key
         else { return }
 
+        // The last frame requests a fresh scan. Yield an in-progress poll
+        // before it makes more synchronous AX queries ahead of the gesture.
+        if worker?.interruptible == true {
+            worker?.task.cancel()
+            worker = nil
+            pending = false
+        }
         deltas[display, default: 0] += amount
 
         if precise {
@@ -186,12 +193,14 @@ extension WindowManager {
         // At most one AX pass can be in flight. Late frames consume the latest input.
         guard frameTask == nil else { return }
 
+        let frameStart = link.timestamp
         let time = link.targetTimestamp
         let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         frameTask = Task { [weak self, desktop, deltas, direct] in
             let moving = await desktop.advance(
                 deltas: deltas,
                 direct: direct,
+                frameStart: frameStart,
                 time: time,
                 animated: animated
             )
@@ -204,7 +213,7 @@ extension WindowManager {
 
             displayLink?.invalidate()
             displayLink = nil
-            update()
+            refreshIfIdle()
         }
         deltas.removeAll()
         direct.removeAll()
@@ -218,7 +227,7 @@ extension WindowManager {
         // Switching apps via a shortcut emits activation notifications. The final
         // animation frame already requests a scan, so avoid blocking it with another.
         if displayLink == nil, navigation == nil {
-            update()
+            update(interruptible: true)
         }
     }
 
@@ -229,7 +238,7 @@ extension WindowManager {
         update()
     }
 
-    func update() {
+    func update(interruptible: Bool = false) {
         guard state == .running else { return }
         guard hasAccess else {
             pause()
@@ -259,7 +268,7 @@ extension WindowManager {
 
         let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let animated = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        worker = Task { [desktop, settings, drag, areas, weak self] in
+        let task = Task { [desktop, settings, drag, areas, weak self] in
             let snapshot = await desktop.tile(
                 screens: areas,
                 frontmost: pid,
@@ -284,6 +293,8 @@ extension WindowManager {
             }
         }
 
+        worker = (task, interruptible && drag == nil)
+
         if drag?.held == false {
             drag = nil
         }
@@ -300,6 +311,7 @@ extension WindowManager {
             drag?.held = false
             update()
         case .leftMouseDragged where drag != nil && event.timestamp - lastUpdate >= 0.05:
+            drag?.didDrag = true
             lastUpdate = event.timestamp
             update()
         default: break
@@ -316,7 +328,7 @@ extension WindowManager {
         steps = 0
         direct.removeAll()
         deltas.removeAll()
-        worker?.cancel()
+        worker?.task.cancel()
         worker = nil
         pending = false
     }

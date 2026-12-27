@@ -24,7 +24,7 @@ private extension Strip {
 @Test func `resizing keeps columns aligned`() {
     var strip = Strip()
     let initial = strip.arrange([1, 2, 3], focused: 3, viewport: 1012, settings: Settings())
-    #expect(initial.width == 500)
+    #expect(initial.width(of: 1) == 500)
     #expect(initial.positions == [1: -512, 2: 0, 3: 512])
     let resized = strip.arrange([1, 2, 3], focused: 2, viewport: 2012, settings: Settings())
     #expect(resized.positions == [1: -1012, 2: 0, 3: 1012])
@@ -48,7 +48,7 @@ private extension Strip {
     let wide = strip.arrange([1, 2], focused: 2, viewport: 1000, settings: settings)
     #expect(wide.positions == [1: -10, 2: 500])
     let narrow = strip.arrange([2, 1], focused: 2, viewport: 400, settings: settings)
-    #expect(narrow.width == 400)
+    #expect(narrow.width(of: 2) == 400)
     #expect(narrow.positions == [1: -510, 2: 0])
 }
 
@@ -151,4 +151,78 @@ private extension Strip {
     }
     #expect(screen.frame(offset: -520, width: 520).maxX == -1199)
     #expect(screen.frame(offset: 1040, width: 520).minX == -1)
+}
+
+@Test func `right edge shares width with the next column and survives polling`() {
+    var strip = Strip()
+    let settings = Settings()
+    let ids: [UInt32] = [1, 2, 3, 4]
+    strip.arrange(ids, focused: 1, viewport: 1012, settings: settings)
+    for width in [540, 620, 620] {
+        strip.arrange(
+            ids, focused: 1, viewport: 1012, settings: settings,
+            resize: .init(id: 1, edge: .right, width: width)
+        )
+        #expect(strip.width(of: 1) == width)
+        #expect(strip.width(of: 2) == 1000 - width)
+        #expect(strip.positions == [1: 0, 2: width + 12, 3: 1024, 4: 1536])
+    }
+
+    strip.arrange([2, 1, 3, 4], focused: 2, viewport: 1012, settings: settings)
+    #expect(strip.width(of: 2) == 380)
+    #expect(strip.positions[2] == 632)
+    strip.pan(by: 3000)
+    #expect(strip.positions[4] == 512)
+}
+
+@Test func `left edge adjusts only the previous column on a scrolled strip`() {
+    var strip = Strip()
+    let settings = Settings(columnWidth: 500)
+    let ids: [UInt32] = [1, 2, 3, 4]
+    strip.arrange(ids, focused: 3, viewport: 1012, settings: settings)
+    strip.arrange(
+        ids, focused: 3, viewport: 1012, settings: settings,
+        resize: .init(id: 3, edge: .left, width: 400)
+    )
+    #expect(ids.map(strip.width) == [500, 600, 400, 500])
+    #expect(strip.positions == [1: -512, 2: 0, 3: 612, 4: 1024])
+
+    strip.arrange(ids, focused: 4, viewport: 1012, settings: settings)
+    #expect(strip.positions[4] == 512)
+    strip.arrange(ids, focused: 2, viewport: 1012, settings: settings)
+    #expect(strip.positions[2] == 0)
+}
+
+@Test func `divider respects minimum widths and an outer edge can resize alone`() {
+    var strip = Strip()
+    let settings = Settings()
+    strip.arrange(
+        [1, 2], focused: 1, viewport: 1012, settings: settings,
+        resize: .init(id: 1, edge: .right, width: 999)
+    )
+    #expect(strip.width(of: 1) == 936)
+    #expect(strip.width(of: 2) == 64)
+    strip.arrange(
+        [1], focused: 1, viewport: 1012, settings: settings,
+        resize: .init(id: 1, edge: .right, width: 800)
+    )
+    #expect(strip.width(of: 1) == 800)
+    strip.arrange([1, 2], focused: 2, viewport: 1012, settings: settings)
+    #expect(strip.width(of: 2) == 500)
+    #expect(strip.positions == [1: -300, 2: 512])
+}
+
+@Test func `reordering unequal columns keeps the dragged width and a stable slot`() {
+    var strip = Strip()
+    let settings = Settings()
+    let ids: [UInt32] = [1, 2]
+    strip.arrange(
+        ids, focused: 1, viewport: 1012, settings: settings,
+        resize: .init(id: 1, edge: .right, width: 300)
+    )
+    for _ in 0 ..< 2 {
+        strip.arrange(ids, focused: 1, viewport: 1012, settings: settings, drag: (1, 600))
+        #expect(strip.positions == [2: 0, 1: 712])
+        #expect(strip.width(of: 1) == 300)
+    }
 }

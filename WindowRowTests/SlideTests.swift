@@ -40,3 +40,48 @@ import Testing
     #expect(faster.preferred == 120)
     #expect(faster.maximum == 144)
 }
+
+@Test func `continuous wheel input makes progress on every frame`() {
+    var slide = Slide(at: 0)
+    for tick in 1 ... 12 {
+        let now = Double(tick) / 120
+        let previous = slide.position
+        slide.scroll(to: tick * 60, frameStart: now - 1.0 / 120, animated: true)
+        slide.advance(to: now)
+        #expect(slide.position > previous)
+    }
+    slide.advance(to: 0.21)
+    #expect(slide.position == 720)
+}
+
+@Test func `wheel ticks blend without a burst on the first frame or a pause on retarget`() {
+    var slide = Slide(at: 0)
+    var positions = [0]
+    for frame in 1 ... 18 {
+        let start = Double(frame - 1) / 120
+
+        if frame == 1 || frame == 6 {
+            slide.scroll(to: frame == 1 ? 60 : 120, frameStart: start, animated: true)
+        }
+        slide.advance(to: Double(frame) / 120)
+        positions.append(slide.position)
+    }
+    let changes = zip(positions.dropFirst(), positions).map(-)
+    #expect(changes[0] > 0 && changes[0] < changes[3])
+    #expect(abs(changes[5] - changes[4]) <= 3)
+    #expect(changes.allSatisfy { $0 >= 0 })
+    #expect(slide.position == 120)
+}
+
+@Test func `wheel reversal drops forward momentum and direct input takes over`() {
+    var slide = Slide(at: 0)
+    slide.scroll(to: 240, frameStart: 0, animated: true)
+    slide.advance(to: 0.04)
+    let before = slide.position
+    slide.scroll(to: 0, frameStart: 0.04, animated: true)
+    slide.advance(to: 0.05)
+    #expect(slide.position < before && slide.position > 0)
+    slide.scroll(to: 37, frameStart: 0.05, animated: false)
+    #expect(slide.position == 37)
+    #expect(!slide.moving)
+}

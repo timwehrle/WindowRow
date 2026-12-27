@@ -15,6 +15,7 @@
     { "path": "README.md" },
     { "path": ".swiftlint.yml" },
     { "path": ".swiftformat" },
+    { "kind": "folder", "path": "Config" },
     {
       "kind": "folder",
       "path": "WindowRow",

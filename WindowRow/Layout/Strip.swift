@@ -5,17 +5,29 @@ struct Strip {
     private var focus: CGWindowID?
     private(set) var scroll = 0
     private var manualScroll = false
-    private var stride = 0
-    private(set) var width = 0
+    private var defaultStep = 0
+    private var defaultWidth = 0
+    private var widths: [CGWindowID: Int] = [:]
+    private var offsets: [Int] = []
     private var end = 0
 
-    func neighbor(of current: CGWindowID?, steps: Int) -> CGWindowID? {
-        guard !order.isEmpty else { return nil }
-        guard let index = order.firstIndex(where: { $0 == (current ?? focus) }) else {
-            return steps < 0 ? order.last : order.first
+    func neighbor(
+        of current: CGWindowID?,
+        steps: Int,
+        available: (CGWindowID) -> Bool = { _ in true }
+    ) -> CGWindowID? {
+        let indices = order.indices.filter { available(order[$0]) }
+        guard !indices.isEmpty else { return nil }
+        guard let anchor = order.firstIndex(where: { $0 == (current ?? focus) }) else {
+            return order[indices[steps < 0 ? indices.count - 1 : 0]]
         }
 
-        return order[(index + steps % order.count + order.count) % order.count]
+        // An unavailable window keeps its slot. Start on its nearest available
+        // neighbor in the requested direction, even when focus is still there.
+        let before = indices.prefix { $0 < anchor }.count
+        let skip = steps > 0 && !indices.contains(anchor) ? 1 : 0
+        let offset = (before + steps % indices.count - skip + indices.count) % indices.count
+        return order[indices[offset]]
     }
 
     mutating func pan(by delta: Int) {
@@ -23,8 +35,20 @@ struct Strip {
         scroll = min(end, max(0, scroll + delta))
     }
 
+    struct Resize {
+        enum Edge { case left, right }
+
+        let id: CGWindowID
+        let edge: Edge
+        let width: Int
+    }
+
+    func width(of id: CGWindowID) -> Int {
+        widths[id] ?? defaultWidth
+    }
+
     func leftEdge(at index: Int, scrollOffset: Int) -> Int {
-        index * stride - scrollOffset
+        offsets[index] - scrollOffset
     }
 
     @discardableResult
@@ -33,7 +57,8 @@ struct Strip {
         focused: CGWindowID?,
         viewport: Int,
         settings: Settings,
-        drag: (id: CGWindowID, center: Int)? = nil
+        drag: (id: CGWindowID, center: Int)? = nil,
+        resize: Resize? = nil
     ) -> Strip {
         // WindowServer reports front-to-back order, which changes whenever focus moves.
         let live = Set(visible)
@@ -44,20 +69,34 @@ struct Strip {
         }
 
         let column = settings.columnWidth ?? max(64, (viewport - settings.gap) / 2)
-        width = min(viewport, column)
         let step = column + settings.gap
 
-        if stride > 0, step != stride {
-            scroll = (scroll + stride / 2) / stride * step
+        if defaultStep > 0, step != defaultStep || defaultWidth != min(viewport, column) {
+            let anchor = offsets.indices.min { abs(offsets[$0] - scroll) < abs(offsets[$1] - scroll) }
+            scroll = (anchor ?? 0) * step
+            widths.removeAll()
         }
-        stride = step
+        defaultWidth = min(viewport, column)
+        defaultStep = step
+        widths = widths.filter { live.contains($0.key) }
 
+        if let resize {
+            adjustWidths(resize, viewport: viewport)
+        }
         let previousFocus = focus
 
         if let drag, let from = order.firstIndex(of: drag.id) {
-            let slot = max(0, drag.center + scroll + settings.gap / 2) / step
             order.remove(at: from)
-            order.insert(drag.id, at: min(slot, order.count))
+            // Measure adjacent centers without the dragged window so that a
+            // wider column crossing a narrower one cannot flip back on polling.
+            let center = drag.center + scroll
+            var start = width(of: drag.id) / 2
+            let slot = order.firstIndex { id in
+                let midpoint = start + (width(of: id) + settings.gap) / 2
+                start += width(of: id) + settings.gap
+                return center < midpoint
+            }
+            order.insert(drag.id, at: slot ?? order.endIndex)
             focus = drag.id
         } else if let focused, live.contains(focused) {
             focus = focused
@@ -65,9 +104,10 @@ struct Strip {
             focus = order.first
         }
 
-        let left = (order.firstIndex { $0 == focus } ?? 0) * step
-        let room = viewport - width
-        end = max(0, (order.count - 1) * step - room)
+        updateOffsets(gap: settings.gap)
+        let left = order.firstIndex { $0 == focus }.map { offsets[$0] } ?? 0
+        let room = viewport - (focus.map(width) ?? defaultWidth)
+        end = max(0, (offsets.last ?? 0) + (order.last.map(width) ?? 0) - viewport)
         // Polling reports the same focus during a gesture. Reveal only on a real focus change.
         if focus != previousFocus || drag != nil || end == 0 {
             manualScroll = false
@@ -80,5 +120,33 @@ struct Strip {
         }
 
         return self
+    }
+
+    private mutating func adjustWidths(_ resize: Resize, viewport: Int) {
+        guard let index = order.firstIndex(of: resize.id) else { return }
+
+        let adjacent = index + (resize.edge == .left ? -1 : 1)
+        let requested = min(viewport, max(64, resize.width))
+        guard order.indices.contains(adjacent) else {
+            widths[resize.id] = requested
+            return
+        }
+
+        // Use the absolute width from the native drag. Repeated polls of the
+        // same mouse position must not apply the divider movement twice.
+        let neighbor = order[adjacent]
+        let total = width(of: resize.id) + width(of: neighbor)
+        let adjusted = max(total - viewport, min(requested, total - 64))
+        widths[resize.id] = adjusted
+        widths[neighbor] = total - adjusted
+    }
+
+    private mutating func updateOffsets(gap: Int) {
+        offsets.removeAll(keepingCapacity: true)
+        var offset = 0
+        for id in order {
+            offsets.append(offset)
+            offset += widths[id].map { $0 + gap } ?? defaultStep
+        }
     }
 }

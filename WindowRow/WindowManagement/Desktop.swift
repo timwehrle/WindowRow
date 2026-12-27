@@ -1,12 +1,36 @@
 import AppKit
 import ApplicationServices
+import os
 import QuartzCore
+
+private let log = Logger(subsystem: "timwehrle.WindowRow", category: "Desktop")
+
+private struct AXTimeout: Error {}
+
+private func succeeded(_ result: AXError) throws(AXTimeout) -> Bool {
+    if result == .cannotComplete {
+        throw AXTimeout()
+    }
+    return result == .success
+}
 
 struct Drag: Sendable {
     let id: CGWindowID
     let initial: CGRect
     let started: TimeInterval
     var held = true
+    var didDrag = false
+
+    func resize(to frame: CGRect, continuing edge: Strip.Resize.Edge? = nil) -> Strip.Resize? {
+        guard frame.width != initial.width || edge != nil else { return nil }
+
+        let left = abs(frame.minX - initial.minX)
+        let right = abs(frame.maxX - initial.maxX)
+        return Strip.Resize(
+            id: id, edge: edge ?? (left > right ? .left : .right),
+            width: Int(frame.width.rounded())
+        )
+    }
 
     @MainActor static func begin(at time: TimeInterval) -> Drag? {
         let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
@@ -28,38 +52,37 @@ private func windowFrame(_ info: [String: Any]) -> CGRect? {
 }
 
 private extension AXUIElement {
-    func attribute(_ name: String) -> CFTypeRef? {
+    func attribute(_ name: String) throws(AXTimeout) -> CFTypeRef? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(self, name as CFString, &value) == .success else {
+        guard try succeeded(AXUIElementCopyAttributeValue(self, name as CFString, &value)) else {
             return nil
         }
 
         return value
     }
 
-    func writable(_ name: String) -> Bool {
+    func writable(_ name: String) throws(AXTimeout) -> Bool {
         var allowed = DarwinBoolean(false)
-        return AXUIElementIsAttributeSettable(self, name as CFString, &allowed) == .success
+        return try succeeded(AXUIElementIsAttributeSettable(self, name as CFString, &allowed))
             && allowed.boolValue
     }
 
-    var windowID: CGWindowID? {
+    func windowID() throws(AXTimeout) -> CGWindowID? {
         var id: CGWindowID = 0
-        return _AXUIElementGetWindow(self, &id) == .success ? id : nil
+        AXUIElementSetMessagingTimeout(self, 0.1)
+        return try succeeded(_AXUIElementGetWindow(self, &id)) ? id : nil
     }
 
     func tileLocation(
         bounds: [CGWindowID: CGRect],
         screens: [CGDirectDisplayID: DisplayArea]
-    ) -> (CGWindowID, CGDirectDisplayID)? {
-        guard let id = windowID, let frame = bounds[id] else { return nil }
-
-        AXUIElementSetMessagingTimeout(self, 0.2)
-        guard attribute(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
-              attribute(kAXMinimizedAttribute) as? Bool != true,
-              attribute("AXFullScreen") as? Bool != true,
-              writable(kAXPositionAttribute),
-              writable(kAXSizeAttribute)
+    ) throws(AXTimeout) -> (CGWindowID, CGDirectDisplayID)? {
+        guard let id = try windowID(), let frame = bounds[id],
+              try attribute(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
+              try attribute(kAXMinimizedAttribute) as? Bool != true,
+              try attribute("AXFullScreen") as? Bool != true,
+              try writable(kAXPositionAttribute),
+              try writable(kAXSizeAttribute)
         else { return nil }
 
         let overlaps = screens.mapValues { area in
@@ -71,40 +94,75 @@ private extension AXUIElement {
         return (id, best.key)
     }
 
-    func move(from old: CGRect, to frame: CGRect) {
-        var size = frame.size
-        var point = frame.origin
+    func activate(pid: pid_t, frontmost: pid_t?) throws(AXTimeout) {
+        AXUIElementSetMessagingTimeout(self, 0.1)
+        defer { AXUIElementSetMessagingTimeout(self, 0.03) }
 
-        if !Task.isCancelled, old.size != size, let value = AXValueCreate(.cgSize, &size) {
-            AXUIElementSetAttributeValue(self, kAXSizeAttribute as CFString, value)
+        // Some apps support raising a window but not setting AXMain. Continue
+        // through unsupported actions, stopping on a communication timeout.
+        _ = try succeeded(AXUIElementSetAttributeValue(self, kAXMainAttribute as CFString, kCFBooleanTrue))
+
+        if pid != frontmost, !Task.isCancelled {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.1)
+            _ = try succeeded(AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue))
         }
 
-        if !Task.isCancelled, old.origin != point, let value = AXValueCreate(.cgPoint, &point) {
-            AXUIElementSetAttributeValue(self, kAXPositionAttribute as CFString, value)
+        if !Task.isCancelled {
+            _ = try succeeded(AXUIElementPerformAction(self, kAXRaiseAction as CFString))
         }
+    }
+
+    func setSize(_ size: CGSize) -> AXError {
+        var size = size
+        guard let value = AXValueCreate(.cgSize, &size) else { return .illegalArgument }
+
+        return AXUIElementSetAttributeValue(self, kAXSizeAttribute as CFString, value)
+    }
+
+    func setPosition(_ point: CGPoint) -> AXError {
+        var point = point
+        guard let value = AXValueCreate(.cgPoint, &point) else { return .illegalArgument }
+
+        return AXUIElementSetAttributeValue(self, kAXPositionAttribute as CFString, value)
     }
 }
 
-/// Accessibility calls can block while another app is busy. Keep them serial and off the UI thread.
+private struct VisibleWindows {
+    var bounds: [CGWindowID: CGRect] = [:]
+    var owners: [CGWindowID: pid_t] = [:]
+    var processes: [pid_t] = []
+}
+
+/// Owns the window handles and serializes scans and frames off the UI thread.
 actor Desktop {
     private var strips: [CGDirectDisplayID: Strip] = [:]
     private var lastMove: TimeInterval?
+    private var lastResize: (started: TimeInterval, edge: Strip.Resize.Edge)?
     private var windows: [CGWindowID: AXUIElement] = [:]
-    private var frames: [CGWindowID: CGRect] = [:]
+    private var placements: [CGWindowID: WindowPlacement] = [:]
+    private var owners: [CGWindowID: pid_t] = [:]
+    private var recovery = WindowRecovery()
     private var groups: [CGDirectDisplayID: [CGWindowID]] = [:]
     private var screens: [CGDirectDisplayID: DisplayArea] = [:]
 
     private var slides: [CGDirectDisplayID: Slide] = [:]
     private var focusedWindow: CGWindowID?
 
-    private func focusedID(in app: AXUIElement) -> CGWindowID? {
-        guard let value = app.attribute(kAXFocusedWindowAttribute),
+    private func focusedID(in app: AXUIElement) throws(AXTimeout) -> CGWindowID? {
+        guard let value = try app.attribute(kAXFocusedWindowAttribute),
               CFGetTypeID(value) == AXUIElementGetTypeID()
         else { return nil }
 
         // AX returns an untyped CF object. The type ID above guarantees this cast.
         // swiftlint:disable:next force_cast
-        return (value as! AXUIElement).windowID
+        return try (value as! AXUIElement).windowID()
+    }
+
+    private func canActivate(_ id: CGWindowID) -> Bool {
+        guard let pid = owners[id] else { return false }
+
+        return windows[id] != nil && !recovery.isWaiting(pid)
     }
 
     func cycle(
@@ -118,35 +176,31 @@ actor Desktop {
 
         var current = focusedWindow
 
-        if let frontmost {
+        if let frontmost, !recovery.isWaiting(frontmost) {
             let app = AXUIElementCreateApplication(frontmost)
             AXUIElementSetMessagingTimeout(app, 0.1)
 
-            if let id = focusedID(in: app), windows[id] != nil {
-                current = id
+            do {
+                if let id = try focusedID(in: app), windows[id] != nil {
+                    current = id
+                }
+            } catch {
+                deferUntilScan(frontmost)
             }
         }
         let display = current.flatMap { id in groups.first { $0.value.contains(id) }?.key } ?? fallback
-        guard let id = strips[display]?.neighbor(of: current, steps: steps),
-              let window = windows[id], !Task.isCancelled
+        guard let id = strips[display]?.neighbor(of: current, steps: steps, available: canActivate),
+              let window = windows[id], let pid = owners[id], !Task.isCancelled
         else { return nil }
 
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(window, &pid) == .success else { return nil }
-
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.1)
-        guard !Task.isCancelled else { return nil }
-
-        // Select the exact window even when several columns belong to the same process.
-        AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
-
-        if pid != frontmost, !Task.isCancelled {
-            AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        do {
+            try window.activate(pid: pid, frontmost: frontmost)
+        } catch {
+            deferUntilScan(pid)
+            return nil
         }
         guard !Task.isCancelled else { return nil }
 
-        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         focusedWindow = id
         layout(display, settings: settings, focused: id, animated: animated)
         return display
@@ -156,6 +210,7 @@ actor Desktop {
     func advance(
         deltas: [CGDirectDisplayID: Int],
         direct: Set<CGDirectDisplayID>,
+        frameStart: TimeInterval,
         time: TimeInterval,
         animated: Bool
     ) -> Bool {
@@ -168,28 +223,27 @@ actor Desktop {
                 strips[display]?.pan(by: delta)
 
                 if let target = strips[display]?.scroll {
-                    slide.aim(at: target, now: time, animated: animated && !direct.contains(display))
+                    slide.scroll(to: target, frameStart: frameStart, animated: animated && !direct.contains(display))
                 }
             }
             slide.advance(to: time)
             slides[display] = slide
 
             if slide.position != previous {
-                render(display, offset: slide.position)
+                render(display, offset: slide.position, positionOnly: true)
             }
         }
         return slides.values.contains { $0.moving }
     }
 
-    private func visibleWindows() -> (bounds: [CGWindowID: CGRect], processes: [pid_t])? {
+    private func visibleWindows() -> VisibleWindows? {
         guard !Task.isCancelled,
               let snapshot = CGWindowListCopyWindowInfo(
                   [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
               ) as? [[String: Any]]
         else { return nil }
 
-        var bounds: [CGWindowID: CGRect] = [:]
-        var processes: [pid_t] = []
+        var visible = VisibleWindows()
         for info in snapshot {
             guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
                   let id = info[kCGWindowNumber as String] as? CGWindowID,
@@ -197,13 +251,45 @@ actor Desktop {
                   let frame = windowFrame(info)
             else { continue }
 
-            bounds[id] = frame
+            visible.bounds[id] = frame
+            visible.owners[id] = pid
 
-            if !processes.contains(pid) {
-                processes.append(pid)
+            if !visible.processes.contains(pid) {
+                visible.processes.append(pid)
             }
         }
-        return (bounds, processes)
+        return visible
+    }
+
+    private func resizingWindow(for drag: Drag?, in bounds: [CGWindowID: CGRect]) -> Strip.Resize? {
+        guard let drag, drag.didDrag, let frame = bounds[drag.id] else { return nil }
+
+        // Remember the edge if the pointer returns to its starting position.
+        let edge = lastResize?.started == drag.started ? lastResize?.edge : nil
+        guard let resize = drag.resize(to: frame, continuing: edge) else { return nil }
+
+        lastResize = (drag.started, resize.edge)
+        return resize
+    }
+
+    private func liveResize(
+        _ resize: Strip.Resize,
+        visible: VisibleWindows,
+        screens: [CGDirectDisplayID: DisplayArea],
+        settings: Settings
+    ) {
+        // Reuse the last AX scan while the app tracks the pointer. The release
+        // does a full scan, including any windows that opened or closed.
+        guard let (display, ids) = groups.first(where: { $0.value.contains(resize.id) }),
+              screens[display] == self.screens[display],
+              ids.allSatisfy({ visible.owners[$0] == owners[$0] }) else { return }
+
+        for id in ids {
+            if let frame = visible.bounds[id] {
+                placements[id]?.observe(frame)
+            }
+        }
+        layout(display, settings: settings, focused: resize.id, resize: resize, held: true, animated: false)
     }
 
     private func movingWindow(for drag: Drag?, in bounds: [CGWindowID: CGRect]) -> CGWindowID? {
@@ -224,48 +310,54 @@ actor Desktop {
         drag: Drag?,
         animated: Bool
     ) -> (apps: [pid_t], motion: CGDirectDisplayID?)? {
-        guard let (bounds, processes) = visibleWindows() else { return nil }
+        let start = CACurrentMediaTime()
+        defer {
+            let elapsed = CACurrentMediaTime() - start
 
-        let moving = movingWindow(for: drag, in: bounds)
+            if elapsed > 0.1, !Task.isCancelled {
+                log.notice("Desktop scan took \(elapsed) seconds")
+            }
+        }
+        guard let visible = visibleWindows() else { return nil }
+
+        let resize = resizingWindow(for: drag, in: visible.bounds)
+
+        if let resize, drag?.held == true {
+            liveResize(resize, visible: visible, screens: screens, settings: settings)
+            return nil
+        }
+
+        let moving = resize == nil ? movingWindow(for: drag, in: visible.bounds) : nil
 
         if moving == nil, drag?.held == true {
             return nil
         }
 
-        var windows: [CGWindowID: AXUIElement] = [:]
-        var groups: [CGDirectDisplayID: [CGWindowID]] = [:]
-        var managed: [pid_t] = []
-        var focused: CGWindowID?
-        for pid in processes {
-            guard !Task.isCancelled else { return nil }
-
-            let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, 0.2)
-
-            if pid == frontmost {
-                focused = focusedID(in: app)
-            }
-            guard let items = app.attribute(kAXWindowsAttribute) as? [AXUIElement] else { continue }
-
-            for window in items {
-                guard !Task.isCancelled else { return nil }
-                guard let (id, display) = window.tileLocation(bounds: bounds, screens: screens) else { continue }
-
-                if managed.last != pid {
-                    managed.append(pid)
-                }
-                windows[id] = window
-                groups[display, default: []].append(id)
-            }
-        }
-
+        let scan = scanWindows(visible, screens: screens, frontmost: frontmost, now: start)
         guard !Task.isCancelled else { return nil }
 
-        focusedWindow = focused.flatMap { windows[$0] == nil ? nil : $0 }
+        recovery.finishScan(startedAt: start)
+        let candidate = scan.focused ?? focusedWindow
+        let focused: CGWindowID? = candidate.flatMap { id in
+            guard let frontmost, visible.owners[id] == frontmost,
+                  scan.groups.values.contains(where: { $0.contains(id) }) else { return nil }
+
+            return id
+        }
+        focusedWindow = focused
         slides = slides.filter { screens[$0.key] == self.screens[$0.key] && screens[$0.key] != nil }
-        self.windows = windows
-        frames = bounds
-        self.groups = groups
+        windows = scan.windows
+        groups = scan.groups
+        placements = placements.filter { visible.owners[$0.key] == owners[$0.key] && visible.bounds[$0.key] != nil }
+        owners = visible.owners
+        for id in windows.keys {
+            guard let frame = visible.bounds[id] else { continue }
+
+            if let expected = placements[id]?.frame, expected.size != frame.size {
+                log.debug("Window \(id) size differs from last layout: \(frame.width) × \(frame.height)")
+            }
+            placements[id, default: WindowPlacement(frame: frame)].observe(frame)
+        }
         self.screens = screens
         for display in screens.keys {
             layout(
@@ -273,11 +365,12 @@ actor Desktop {
                 settings: settings,
                 focused: focused,
                 moving: moving,
+                resize: resize,
                 held: drag?.held == true,
-                animated: animated && moving == nil
+                animated: animated && moving == nil && resize == nil
             )
         }
-        return (managed, slides.first { $0.value.moving }?.key)
+        return (scan.managed, slides.first { $0.value.moving }?.key)
     }
 
     private func layout(
@@ -285,6 +378,7 @@ actor Desktop {
         settings: Settings,
         focused: CGWindowID? = nil,
         moving: CGWindowID? = nil,
+        resize: Strip.Resize? = nil,
         held: Bool = false,
         animated: Bool
     ) {
@@ -293,35 +387,177 @@ actor Desktop {
         let area = screen.viewport
         guard area.width >= 64, area.height >= 64 else { return }
 
-        let target = moving.flatMap { id in frames[id].map { (id, Int($0.midX - area.minX)) } }
+        let target = moving.flatMap { id in placements[id].map { (id, Int($0.frame.midX - area.minX)) } }
         let strip = strips[display, default: Strip()].arrange(
             groups[display] ?? [],
             focused: focused,
             viewport: Int(area.width),
             settings: settings,
-            drag: target
+            drag: target,
+            resize: resize
         )
         var slide = slides[display] ?? Slide(at: strip.scroll)
         slide.aim(at: strip.scroll, now: CACurrentMediaTime(), animated: animated)
         slides[display] = slide
-        render(display, offset: slide.position, excluding: held ? moving : nil)
+        render(display, offset: slide.position, excluding: held ? (resize?.id ?? moving) : nil)
     }
 
-    private func render(_ display: CGDirectDisplayID, offset: Int, excluding: CGWindowID? = nil) {
+    private func render(
+        _ display: CGDirectDisplayID,
+        offset: Int,
+        excluding: CGWindowID? = nil,
+        positionOnly: Bool = false
+    ) {
         guard let screen = screens[display], let strip = strips[display] else { return }
 
+        var moves: [FrameMove] = []
         for (index, id) in strip.order.enumerated() where id != excluding {
             guard !Task.isCancelled else { return }
-            guard let old = frames[id], let window = windows[id] else { continue }
+            guard let window = windows[id], let pid = owners[id], !recovery.isWaiting(pid),
+                  var placement = placements[id] else { continue }
 
             let frame = screen.frame(
                 offset: strip.leftEdge(at: index, scrollOffset: offset),
-                width: strip.width
+                width: strip.width(of: id)
             )
-            guard frame != old else { continue }
+            guard frame != placement.frame else { continue }
 
-            window.move(from: old, to: frame)
-            frames[id] = frame
+            if positionOnly {
+                guard frame.origin != placement.frame.origin else { continue }
+
+                // AXUIElement is not Sendable. Each handle belongs to one move,
+                // accessed under its lock while this actor waits synchronously.
+                let handle = OSAllocatedUnfairLock(uncheckedState: window)
+                moves.append(FrameMove(id: id, pid: pid, point: frame.origin) { point in
+                    handle.withLockUnchecked { $0.setPosition(point) }
+                })
+                continue
+            }
+
+            AXUIElementSetMessagingTimeout(window, 0.1)
+            defer { AXUIElementSetMessagingTimeout(window, 0.03) }
+            let result = placement.move(
+                to: frame, now: CACurrentMediaTime(),
+                setSize: window.setSize, setPosition: window.setPosition
+            )
+            placements[id] = placement
+
+            checkMove(result, id: id, pid: pid)
         }
+
+        let results = FrameMove.perform(moves)
+        for move in moves {
+            guard let result = results[move.id] else { continue }
+
+            if result == .success {
+                placements[move.id]?.recordPosition(move.point)
+            } else if result == .cannotComplete {
+                deferUntilScan(move.pid)
+            } else {
+                checkMove(result, id: move.id, pid: move.pid)
+            }
+        }
+    }
+
+    private func checkMove(_ result: AXError, id: CGWindowID, pid: pid_t) {
+        if result == .cannotComplete {
+            timedOut(pid)
+        } else if result != .success {
+            log.debug("Window \(id) move failed with AX error \(result.rawValue)")
+        }
+    }
+
+    private func deferUntilScan(_ pid: pid_t) {
+        recovery.deferUntilScan(pid, now: CACurrentMediaTime())
+        log.debug("Process \(pid) was busy during navigation, retrying on the next scan")
+    }
+
+    private func timedOut(_ pid: pid_t) {
+        recovery.timedOut(pid, now: CACurrentMediaTime())
+        log.notice("Accessibility timeout for process \(pid), deferring until a later scan")
+    }
+}
+
+private extension Desktop {
+    struct Scan {
+        var windows: [CGWindowID: AXUIElement] = [:]
+        var groups: [CGDirectDisplayID: [CGWindowID]] = [:]
+        var managed: [pid_t] = []
+        var focused: CGWindowID?
+    }
+
+    func scanWindows(
+        _ visible: VisibleWindows,
+        screens: [CGDirectDisplayID: DisplayArea],
+        frontmost: pid_t?,
+        now: TimeInterval
+    ) -> Scan {
+        var scan = Scan()
+        for pid in visible.processes {
+            guard !Task.isCancelled else { break }
+
+            if recovery.canScan(pid, now: now) {
+                do {
+                    if try scanApplication(pid, visible, screens, frontmost: frontmost, into: &scan) {
+                        continue
+                    }
+                } catch {
+                    timedOut(pid)
+                }
+            }
+
+            // Preserve slots, never AX handles. A closed or hidden window must
+            // disappear even while its owner is unresponsive.
+            for (display, ids) in groups where screens[display] != nil {
+                let pending = WindowRecovery.retainedWindows(
+                    in: ids, for: pid, previous: owners, visible: visible.owners
+                )
+                guard !pending.isEmpty else { continue }
+
+                scan.groups[display, default: []].append(contentsOf: pending)
+
+                if scan.managed.last != pid {
+                    scan.managed.append(pid)
+                }
+            }
+        }
+        return scan
+    }
+
+    func scanApplication(
+        _ pid: pid_t,
+        _ visible: VisibleWindows,
+        _ screens: [CGDirectDisplayID: DisplayArea],
+        frontmost: pid_t?,
+        into scan: inout Scan
+    ) throws(AXTimeout) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        guard let items = try app.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return false }
+
+        if pid == frontmost {
+            scan.focused = try focusedID(in: app)
+        }
+
+        // Commit the process together so a timeout halfway through cannot
+        // duplicate columns when we fall back to the last scan.
+        var found: [(CGWindowID, CGDirectDisplayID, AXUIElement)] = []
+        for window in items {
+            guard !Task.isCancelled else { return false }
+            guard let (id, display) = try window.tileLocation(bounds: visible.bounds, screens: screens),
+                  visible.owners[id] == pid else { continue }
+
+            AXUIElementSetMessagingTimeout(window, 0.03)
+            found.append((id, display, window))
+        }
+
+        if !found.isEmpty {
+            scan.managed.append(pid)
+        }
+        for (id, display, window) in found {
+            scan.windows[id] = window
+            scan.groups[display, default: []].append(id)
+        }
+        return true
     }
 }
