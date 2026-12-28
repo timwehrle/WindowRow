@@ -2,11 +2,16 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 
-struct Shortcut: Equatable, Sendable {
+struct Shortcut: Hashable, Sendable {
     private let keyCode: Int
     private let modifiers: CGEventFlags
 
     private static let relevantFlags: CGEventFlags = [.maskControl, .maskAlternate, .maskShift, .maskCommand]
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(keyCode)
+        hasher.combine(modifiers.rawValue)
+    }
 
     init?(keyCode: Int, modifiers: CGEventFlags) {
         let flags = modifiers.intersection(Self.relevantFlags)
@@ -103,17 +108,25 @@ struct Shortcut: Equatable, Sendable {
         (kVK_F10, "f10", "F10"), (kVK_F11, "f11", "F11"), (kVK_F12, "f12", "F12")
     ]
 
+    private static let byCode: [Int: (config: String, display: String)] = Dictionary(
+        uniqueKeysWithValues: namedKeys.map { ($0.code, ($0.config, $0.display)) }
+    )
+
+    private static let byConfig: [String: Int] = Dictionary(
+        uniqueKeysWithValues: namedKeys.map { ($0.config, $0.code) }
+    )
+
     private static func displayName(for keyCode: Int) -> String {
-        namedKeys.first { $0.code == keyCode }?.display ?? "Key \(keyCode)"
+        byCode[keyCode]?.display ?? "Key \(keyCode)"
     }
 
     private static func configName(for keyCode: Int) -> String {
-        namedKeys.first { $0.code == keyCode }?.config ?? "key\(keyCode)"
+        byCode[keyCode]?.config ?? "key\(keyCode)"
     }
 
     private static func keyCode(for name: String) -> Int? {
-        if let entry = namedKeys.first(where: { $0.config == name }) {
-            return entry.code
+        if let code = byConfig[name] {
+            return code
         }
 
         if name.hasPrefix("key"), let code = Int(name.dropFirst(3)), (0 ... 127).contains(code) {

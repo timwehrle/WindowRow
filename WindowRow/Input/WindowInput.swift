@@ -3,9 +3,15 @@ import CoreGraphics
 
 enum WindowAction: Equatable, Sendable {
     case focus(Int)
+    case focusEdge(Edge)
+    case move(Int)
     case width([Direction])
+    case toggleFullWidth
+    case center
+    case togglePause
 
     enum Direction: Sendable { case increase, decrease }
+    enum Edge: Sendable { case first, last }
 
     static let increaseWidth = WindowAction.width([.increase])
     static let decreaseWidth = WindowAction.width([.decrease])
@@ -47,39 +53,46 @@ enum WindowInput {
     }
 
     private static var tap: CFMachPort?
-    private static var shortcuts = Settings.Shortcuts()
+    private static var lookup: [Shortcut: ShortcutAction] = Settings.Shortcuts().lookupTable
+    private static var scrollModifier = ScrollModifier.option
     private static var handler: ((CGPoint, ScrollGesture.Sample) -> Bool)?
     private static var perform: ((WindowAction) -> Bool)?
 
     nonisolated static func action(for event: CGEvent, shortcuts: Settings.Shortcuts) -> WindowAction? {
+        action(for: event, lookup: shortcuts.lookupTable)
+    }
+
+    private nonisolated static func action(
+        for event: CGEvent,
+        lookup: [Shortcut: ShortcutAction]
+    ) -> WindowAction? {
         guard event.type == .keyDown,
               let shortcut = Shortcut(
                   keyCode: Int(event.getIntegerValueField(.keyboardEventKeycode)), modifiers: event.flags
               )
         else { return nil }
 
-        if shortcut == shortcuts.previousWindow { return .focus(-1) }
-
-        if shortcut == shortcuts.nextWindow { return .focus(1) }
-
-        if shortcut == shortcuts.increaseWidth { return .increaseWidth }
-
-        if shortcut == shortcuts.decreaseWidth { return .decreaseWidth }
-
-        return nil
+        return lookup[shortcut]?.windowAction
     }
 
-    static func updateShortcuts(_ updated: Settings.Shortcuts) {
-        shortcuts = updated
+    static func update(shortcuts: Settings.Shortcuts, scrollModifier: ScrollModifier) {
+        lookup = shortcuts.lookupTable
+        self.scrollModifier = scrollModifier
     }
 
     static func start(
         shortcuts: Settings.Shortcuts,
+        scrollModifier: ScrollModifier = .option,
+        interceptScroll: Bool = true,
         onAction: @escaping (WindowAction) -> Bool,
-        onScroll: @escaping (CGPoint, ScrollGesture.Sample) -> Bool
+        onScroll: ((CGPoint, ScrollGesture.Sample) -> Bool)? = nil
     ) -> Bool {
         stop()
-        let events: CGEventMask = (1 << CGEventType.scrollWheel.rawValue) | (1 << CGEventType.keyDown.rawValue)
+        var events: CGEventMask = 1 << CGEventType.keyDown.rawValue
+
+        if interceptScroll {
+            events |= 1 << CGEventType.scrollWheel.rawValue
+        }
         let eventTap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
@@ -100,7 +113,8 @@ enum WindowInput {
         }
 
         tap = port
-        self.shortcuts = shortcuts
+        lookup = shortcuts.lookupTable
+        self.scrollModifier = scrollModifier
         perform = onAction
         handler = onScroll
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -114,13 +128,13 @@ enum WindowInput {
             CGEvent.tapEnable(tap: tap, enable: true)
         }
 
-        if recordingMonitor == nil, let action = action(for: event, shortcuts: shortcuts) {
+        if recordingMonitor == nil, let action = action(for: event, lookup: lookup) {
             return perform?(action) == true
         }
 
-        guard let sample = ScrollGesture.Sample(event) else { return false }
+        guard let handler, let sample = ScrollGesture.Sample(event, modifier: scrollModifier) else { return false }
 
-        return handler?(event.location, sample) == true
+        return handler(event.location, sample)
     }
 
     static func stop() {

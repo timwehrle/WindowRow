@@ -33,6 +33,7 @@ struct Strip {
     }
 
     private var preferences: [CGWindowID: Width] = [:]
+    private var previousWidths: [CGWindowID: Width] = [:]
     private var viewport = 0
     private var gap = 0
     private var offsets: [Int] = []
@@ -247,6 +248,7 @@ struct Strip {
         defaultWidth = min(viewport, column)
         defaultStep = step
         preferences = preferences.filter { known.contains($0.key) }
+        previousWidths = previousWidths.filter { known.contains($0.key) }
 
         if adoptWidths {
             for id in order where preferences[id] == nil {
@@ -322,5 +324,62 @@ struct Strip {
             offsets.append(offset)
             offset += widths[id].map { $0 + gap } ?? defaultStep
         }
+    }
+}
+
+extension Strip {
+    func edge(first: Bool, available: (CGWindowID) -> Bool = { _ in true }) -> CGWindowID? {
+        first ? order.first(where: available) : order.last(where: available)
+    }
+
+    @discardableResult
+    mutating func move(_ id: CGWindowID, by delta: Int) -> Bool {
+        guard delta != 0, let from = order.firstIndex(of: id) else { return false }
+
+        let target = min(order.count - 1, max(0, from + delta))
+        guard target != from else { return false }
+
+        let live = Set(order)
+        order.remove(at: from)
+        order.insert(id, at: target)
+        var visibleIndex = 0
+        for index in slots.indices where live.contains(slots[index]) {
+            slots[index] = order[visibleIndex]
+            visibleIndex += 1
+        }
+        updateOffsets(gap: gap)
+        end = max(0, (offsets.last ?? 0) + (order.last.map(width) ?? 0) - viewport)
+        select(id, from: scroll)
+        return true
+    }
+
+    mutating func toggleFullWidth(of id: CGWindowID) {
+        guard order.contains(id) else { return }
+
+        if requestedWidth(of: id) >= viewport {
+            if let restored = previousWidths.removeValue(forKey: id) {
+                preferences[id] = restored
+            } else {
+                preferences[id] = nil
+            }
+        } else {
+            if let current = preferences[id] {
+                previousWidths[id] = current
+            } else {
+                previousWidths[id] = nil
+            }
+            preferences[id] = .preset(100)
+        }
+        widths[id] = requestedWidth(of: id)
+        manualScroll = false
+    }
+
+    mutating func center(_ id: CGWindowID) {
+        guard let index = order.firstIndex(of: id) else { return }
+
+        focus = id
+        manualScroll = true
+        let target = offsets[index] - (viewport - width(of: id)) / 2
+        scroll = min(end, max(0, target))
     }
 }

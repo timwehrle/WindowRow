@@ -22,15 +22,58 @@ struct Settings: Equatable, Sendable {
     }
 
     struct Shortcuts: Equatable, Sendable {
-        var previousWindow = Shortcut(keyCode: kVK_LeftArrow, modifiers: [.maskControl, .maskAlternate])
-        var nextWindow = Shortcut(keyCode: kVK_RightArrow, modifiers: [.maskControl, .maskAlternate])
+        private var bindings: [ShortcutAction: Shortcut]
 
-        var increaseWidth = Shortcut(keyCode: kVK_ANSI_Period, modifiers: .maskAlternate)
-        var decreaseWidth = Shortcut(keyCode: kVK_ANSI_Comma, modifiers: .maskAlternate)
+        init() {
+            var defaults: [ShortcutAction: Shortcut] = [:]
+            for action in ShortcutAction.allCases {
+                if let shortcut = action.defaultShortcut {
+                    defaults[action] = shortcut
+                }
+            }
+            bindings = defaults
+        }
+
+        subscript(action: ShortcutAction) -> Shortcut? {
+            get { bindings[action] }
+            set { bindings[action] = newValue }
+        }
+
+        var previousWindow: Shortcut? {
+            get { bindings[.previousWindow] }
+            set { bindings[.previousWindow] = newValue }
+        }
+
+        var nextWindow: Shortcut? {
+            get { bindings[.nextWindow] }
+            set { bindings[.nextWindow] = newValue }
+        }
+
+        var increaseWidth: Shortcut? {
+            get { bindings[.increaseWidth] }
+            set { bindings[.increaseWidth] = newValue }
+        }
+
+        var decreaseWidth: Shortcut? {
+            get { bindings[.decreaseWidth] }
+            set { bindings[.decreaseWidth] = newValue }
+        }
 
         var hasDuplicates: Bool {
-            let keys = [previousWindow, nextWindow, increaseWidth, decreaseWidth].compactMap(\.self)
-            return keys.indices.contains { keys.prefix($0).contains(keys[$0]) }
+            Set(bindings.values).count != bindings.count
+        }
+
+        var lookupTable: [Shortcut: ShortcutAction] {
+            var table: [Shortcut: ShortcutAction] = [:]
+            table.reserveCapacity(bindings.count)
+            for (action, shortcut) in bindings {
+                table[shortcut] = action
+            }
+            return table
+        }
+
+        func conflictingAction(for shortcut: Shortcut, excluding action: ShortcutAction) -> ShortcutAction? {
+            bindings.first { $0.key != action && $0.value == shortcut }?.key
         }
 
         mutating func preserveNavigationKeys(seen: Set<String>) {
@@ -54,6 +97,7 @@ struct Settings: Equatable, Sendable {
     var columnWidth: Int?
     var preferredWidths = [33, 50, 66, 100]
     var freeScrolling = false
+    var scrollModifier = ScrollModifier.option
 
     static func parseWidths(_ text: String) -> [Int]? {
         var widths: [Int] = []
@@ -89,6 +133,11 @@ struct Settings: Equatable, Sendable {
 
     func serialized() -> String {
         let widthValue = columnWidth.map(String.init) ?? "\"50%\""
+        let shortcutLines = ShortcutAction.allCases
+            .map { action in
+                "\(action.rawValue) = \"\(shortcuts[action]?.configString ?? "")\""
+            }
+            .joined(separator: "\n")
         return """
         poll_interval_ms = \(interval)
 
@@ -98,6 +147,7 @@ struct Settings: Equatable, Sendable {
         gap = \(gap)
         padding = \(padding)
         free_scrolling = \(freeScrolling)
+        scroll_modifier = "\(scrollModifier.rawValue)"
 
         [focus]
         style = "\(focus.style.rawValue)"
@@ -108,10 +158,7 @@ struct Settings: Equatable, Sendable {
         duration = \(focus.duration)
 
         [shortcuts]
-        previous_window = "\(shortcuts.previousWindow?.configString ?? "")"
-        next_window = "\(shortcuts.nextWindow?.configString ?? "")"
-        increase_width = "\(shortcuts.increaseWidth?.configString ?? "")"
-        decrease_width = "\(shortcuts.decreaseWidth?.configString ?? "")"
+        \(shortcutLines)
         """ + "\n"
     }
 
@@ -201,6 +248,16 @@ struct Settings: Equatable, Sendable {
             guard let enabled = Bool(value) else { throw error }
 
             freeScrolling = enabled
+            return
+        }
+
+        if key == "layout.scroll_modifier" {
+            guard let quote = value.first, quote == "'" || quote == "\"", value.last == quote,
+                  value.count >= 2,
+                  let parsed = ScrollModifier(rawValue: String(value.dropFirst().dropLast()))
+            else { throw error }
+
+            scrollModifier = parsed
             return
         }
 
@@ -302,13 +359,9 @@ private extension Settings.Shortcuts {
             return false
         }
 
-        switch key {
-        case "previous_window": previousWindow = parsed
-        case "next_window": nextWindow = parsed
-        case "increase_width": increaseWidth = parsed
-        case "decrease_width": decreaseWidth = parsed
-        default: return false
-        }
+        guard let action = ShortcutAction(rawValue: key) else { return false }
+
+        self[action] = parsed
         return true
     }
 }

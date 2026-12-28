@@ -9,10 +9,11 @@ struct ScrollGesture {
         let momentum: Bool
         let timestamp: CGEventTimestamp
 
-        init?(_ event: CGEvent) {
+        init?(_ event: CGEvent, modifier: ScrollModifier = .option) {
             guard event.type == .scrollWheel,
+                  let required = modifier.flags,
                   event.flags.intersection([.maskAlternate, .maskControl, .maskCommand, .maskShift])
-                  == .maskAlternate
+                  == required
             else { return nil }
 
             precise = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0

@@ -13,6 +13,8 @@ padding = 6
 
 # Option-scroll focuses one window at a time. Enable to pan continuously.
 free_scrolling = false
+# Modifier held while scrolling: "option", "control", "command", "ctrl+alt", or "none".
+scroll_modifier = "option"
 
 [focus]
 style = "border"
@@ -28,5 +30,12 @@ duration = 120
 [shortcuts]
 previous_window = "ctrl+alt+left"
 next_window = "ctrl+alt+right"
+first_window = ""
+last_window = ""
+move_window_left = ""
+move_window_right = ""
 increase_width = "alt+period"
 decrease_width = "alt+comma"
+toggle_full_width = ""
+center_window = ""
+toggle_pause = ""
