@@ -31,12 +31,16 @@ struct Drag: Sendable {
 
     static func begin(at time: TimeInterval, windowNumber number: Int) -> Drag? {
         guard let id = CGWindowID(exactly: number), id != 0,
-              let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
-              let frame = info.first.flatMap(windowFrame)
+              let frame = currentWindowFrame(id)
         else { return nil }
 
         return Drag(id: id, initial: frame, started: time)
     }
+}
+
+private func currentWindowFrame(_ id: CGWindowID) -> CGRect? {
+    let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
+    return info?.first.flatMap(windowFrame)
 }
 
 private func windowFrame(_ info: [String: Any]) -> CGRect? {
@@ -125,11 +129,20 @@ actor Desktop {
         focusedWindow.flatMap { id in groups.first { $0.value.contains(id) }?.key }
     }
 
-    private func focusRing() -> FocusRing? {
+    private func focusRing(afterLayout: Bool = false) -> FocusRing? {
+        if afterLayout, let id = focusedWindow {
+            placements[id]?.confirmResize { currentWindowFrame(id) }
+
+            if #available(macOS 26, *), placements[id]?.cornerRadius == nil {
+                let radius = windowCornerRadius(id)
+                placements[id]?.cornerRadius = radius >= 0 ? radius : FocusRing.fallbackRadius
+            }
+        }
+
         guard let id = focusedWindow, let frame = placements[id]?.frame,
               screens.values.contains(where: { frame.intersects($0.viewport) }) else { return nil }
 
-        return FocusRing(id: id, frame: frame)
+        return FocusRing(id: id, frame: frame, windowRadius: placements[id]?.cornerRadius)
     }
 
     private func canActivate(_ id: CGWindowID) -> Bool {
@@ -176,7 +189,7 @@ actor Desktop {
         layout(display, settings: settings, focused: id, animated: animated)
         return Selection(
             display: display, target: FocusTarget(id: id, pid: pid), presentation: presentation(on: display),
-            moving: slides.values.contains { $0.moving }, ring: focusRing()
+            moving: slides.values.contains { $0.moving }, ring: focusRing(afterLayout: true)
         )
     }
 
@@ -352,7 +365,7 @@ extension Desktop {
             presentation: presentation(on: activeDisplay),
             motion: slides.first { $0.value.moving }?.key,
             target: target,
-            ring: drag?.held == true ? nil : focusRing()
+            ring: drag?.held == true ? nil : focusRing(afterLayout: true)
         ))
     }
 

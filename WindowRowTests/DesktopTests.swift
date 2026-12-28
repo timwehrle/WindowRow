@@ -45,6 +45,28 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
     #expect(attempts == 1)
 }
 
+@Test func `focus border follows the actual maximum width through scrolling and retries`() {
+    let wide = CGRect(x: 50, y: 10, width: 1200, height: 700)
+    let capped = CGRect(x: 50, y: 10, width: 900, height: 700)
+    var placement = WindowPlacement(frame: capped)
+    var reads = 0
+    for time in [0.0, 1.0, 2.0, 12.0] {
+        _ = placement.move(
+            to: wide, now: time, setSize: { _ in .success }, setPosition: { _ in .success }
+        )
+        placement.confirmResize {
+            reads += 1
+            return capped
+        }
+        #expect(placement.frame == capped)
+
+        placement.recordPosition(CGPoint(x: -100, y: 10))
+        #expect(placement.frame == capped.offsetBy(dx: -150, dy: 0))
+        placement.observe(placement.frame)
+    }
+    #expect(reads == 3)
+}
+
 @Test func `clamped sizes back off and retry after a delay or a layout change`() {
     var placement = WindowPlacement(frame: initial)
     var sizes: [CGSize] = []

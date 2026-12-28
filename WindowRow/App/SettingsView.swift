@@ -3,6 +3,23 @@ import Carbon.HIToolbox
 import ServiceManagement
 import SwiftUI
 
+private extension Settings.Focus {
+    var selectedColor: Color {
+        get { Color(nsColor: borderColor) }
+        set { setColor(NSColor(newValue)) }
+    }
+
+    var matchesWindow: Bool {
+        get { radius == nil }
+        set { radius = newValue ? nil : FocusRing.fallbackRadius }
+    }
+
+    var customRadius: Double {
+        get { radius ?? FocusRing.fallbackRadius }
+        set { radius = newValue }
+    }
+}
+
 struct SettingsView: View {
     let manager: WindowManager
 
@@ -94,6 +111,11 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
 
             if draft.focus.style == .border {
+                HStack {
+                    ColorPicker("Color", selection: $draft.focus.selectedColor, supportsOpacity: false)
+                    Button("Use Accent") { draft.focus.color = nil }
+                        .disabled(draft.focus.color == nil)
+                }
                 LabeledContent("Width") {
                     HStack(spacing: 10) {
                         Slider(value: $draft.focus.width, in: 0.5 ... 6.0, step: 0.5)
@@ -103,15 +125,7 @@ struct SettingsView: View {
                             .frame(width: 44, alignment: .trailing)
                     }
                 }
-                LabeledContent("Corner radius") {
-                    HStack(spacing: 10) {
-                        Slider(value: $draft.focus.radius, in: 0 ... 64, step: 1)
-                        Text("\(Int(draft.focus.radius.rounded())) pt")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .frame(width: 44, alignment: .trailing)
-                    }
-                }
+                cornerControls
                 LabeledContent("Opacity") {
                     HStack(spacing: 10) {
                         Slider(value: $draft.focus.opacity, in: 0 ... 1, step: 0.05)
@@ -129,6 +143,22 @@ struct SettingsView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var cornerControls: some View {
+        Toggle("Match window corners", isOn: $draft.focus.matchesWindow)
+        if !draft.focus.matchesWindow {
+            LabeledContent("Corner radius") {
+                HStack(spacing: 10) {
+                    Slider(value: $draft.focus.customRadius, in: 0 ... 64, step: 1)
+                    Text("\(Int(draft.focus.customRadius.rounded())) pt")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .trailing)
                 }
             }
         }

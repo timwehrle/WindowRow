@@ -3,10 +3,43 @@ import AppKit
 struct FocusRing: Equatable, Sendable {
     let id: CGWindowID
     let frame: CGRect
+    var windowRadius: Double?
+
+    static var fallbackRadius: Double {
+        if #available(macOS 27, *) { return 16 }
+
+        if #available(macOS 26, *) { return 26 }
+        return 10
+    }
+
+    func outerRadius(_ settings: Settings.Focus) -> Double {
+        let radius = settings.radius ?? windowRadius ?? Self.fallbackRadius
+        return radius == 0 ? 0 : radius + settings.width
+    }
 
     func panelFrame(screenTop: CGFloat, width: CGFloat) -> CGRect {
         CGRect(x: frame.minX, y: screenTop - frame.maxY, width: frame.width, height: frame.height)
             .insetBy(dx: -width, dy: -width)
+    }
+}
+
+extension Settings.Focus {
+    var borderColor: NSColor {
+        guard let color else { return .controlAccentColor }
+
+        return NSColor(
+            srgbRed: CGFloat(color.red) / 255, green: CGFloat(color.green) / 255,
+            blue: CGFloat(color.blue) / 255, alpha: 1
+        )
+    }
+
+    mutating func setColor(_ selected: NSColor) {
+        guard let rgb = selected.usingColorSpace(.sRGB) else { return }
+
+        func byte(_ component: CGFloat) -> UInt8 {
+            UInt8(clamping: Int((component * 255).rounded()))
+        }
+        color = RGB(red: byte(rgb.redComponent), green: byte(rgb.greenComponent), blue: byte(rgb.blueComponent))
     }
 }
 
@@ -56,9 +89,9 @@ final class FocusPanel {
         CATransaction.setDisableActions(true)
         // The panel and the app can reach the compositor on different frames.
         // Leave the center transparent even while the target is moving.
-        layer?.borderColor = NSColor.controlAccentColor.cgColor
+        layer?.borderColor = settings.borderColor.cgColor
         layer?.borderWidth = settings.width
-        layer?.cornerRadius = settings.radius + settings.width
+        layer?.cornerRadius = ring.outerRadius(settings)
         layer?.opacity = workspace.accessibilityDisplayShouldIncreaseContrast ? 1 : Float(settings.opacity)
         CATransaction.commit()
 

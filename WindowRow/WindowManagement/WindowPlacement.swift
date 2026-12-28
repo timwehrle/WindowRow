@@ -4,6 +4,7 @@ import Foundation
 /// WindowServer observations replace our estimates on every desktop scan.
 struct WindowPlacement {
     private(set) var frame: CGRect
+    var cornerRadius: Double?
     private var resize: ResizeAttempt?
     private var attemptedResize = false
 
@@ -26,6 +27,14 @@ struct WindowPlacement {
         }
     }
 
+    /// AX success can still mean the app clamped its size. Keep the retry
+    /// history intact until the next scan, even if the readback is delayed.
+    mutating func confirmResize(readFrame: () -> CGRect?) {
+        guard attemptedResize, frame.size == resize?.target, let actual = readFrame() else { return }
+
+        frame = actual
+    }
+
     mutating func recordPosition(_ point: CGPoint) {
         frame.origin = point
     }
@@ -41,7 +50,7 @@ struct WindowPlacement {
         if frame.size != target.size, !attemptedResize {
             let repeated = resize?.target == target.size && resize?.observed == frame.size
 
-            // Apps can report success but clamp to a minimum. After two identical
+            // Apps can report success but clamp the size. After two identical
             // requests, probe occasionally in case the constraint has changed.
             if !repeated || now >= (resize?.retryAfter ?? 0) {
                 attemptedResize = true

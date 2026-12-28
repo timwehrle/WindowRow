@@ -5,9 +5,18 @@ struct Settings: Equatable, Sendable {
     struct Focus: Equatable, Sendable {
         enum Style: String, CaseIterable, Sendable { case native, border }
 
+        struct RGB: Equatable, Sendable {
+            let red: UInt8
+            let green: UInt8
+            let blue: UInt8
+
+            var hex: String { String(format: "#%02X%02X%02X", red, green, blue) }
+        }
+
         var style = Style.border
+        var color: RGB?
         var width = 2.0
-        var radius = 12.0
+        var radius: Double?
         var opacity = 0.75
         var duration = 120
     }
@@ -63,8 +72,9 @@ struct Settings: Equatable, Sendable {
 
         [focus]
         style = "\(focus.style.rawValue)"
+        color = "\(focus.color?.hex ?? "accent")"
         width = \(Self.formatNumber(focus.width))
-        radius = \(Self.formatNumber(focus.radius))
+        radius = \(focus.radius.map(Self.formatNumber) ?? "\"auto\"")
         opacity = \(Self.formatNumber(focus.opacity))
         duration = \(focus.duration)
 
@@ -106,7 +116,15 @@ struct Settings: Equatable, Sendable {
         var section = ""
         var seen = Set<String>()
         for (index, raw) in text.components(separatedBy: "\n").enumerated() {
-            let line = raw.prefix { $0 != "#" }.trimmingCharacters(in: .whitespacesAndNewlines)
+            var quote: Character?
+            let line = raw.prefix { character in
+                if character == quote {
+                    quote = nil
+                } else if quote == nil, character == "'" || character == "\"" {
+                    quote = character
+                }
+                return character != "#" || quote != nil
+            }.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if line.isEmpty {
                 continue
@@ -186,11 +204,28 @@ private extension Settings.Focus {
             guard let parsed = Style(rawValue: name) else { return false }
 
             style = parsed
+        case "color":
+            guard let quote = value.first, quote == "'" || quote == "\"", value.last == quote else { return false }
+
+            let name = value.dropFirst().dropLast()
+
+            if name == "accent" {
+                color = nil
+                return true
+            }
+            guard name.count == 7, name.first == "#", name.dropFirst().allSatisfy(\.isHexDigit),
+                  let rgb = UInt32(name.dropFirst(), radix: 16) else { return false }
+
+            color = RGB(red: UInt8(rgb >> 16), green: UInt8((rgb >> 8) & 255), blue: UInt8(rgb & 255))
         case "width":
             guard let points = Double(value), (0.5 ... 6).contains(points) else { return false }
 
             width = points
         case "radius":
+            if value == "\"auto\"" || value == "'auto'" {
+                radius = nil
+                return true
+            }
             guard let points = Double(value), (0 ... 64).contains(points) else { return false }
 
             radius = points

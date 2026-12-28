@@ -1,4 +1,5 @@
 #include <ApplicationServices/ApplicationServices.h>
+#include <dlfcn.h>
 
 // AX has no public window ID attribute. Weak-link the lookup so setup can
 // explain an unsupported OS instead of matching windows by ambiguous titles.
@@ -22,10 +23,7 @@ static inline CFArrayRef _Nullable copyManagedDisplaySpaces(void) CF_RETURNS_RET
     return CGSCopyManagedDisplaySpaces(CGSMainConnectionID());
 }
 
-static inline CFArrayRef _Nullable copySpacesForWindow(CGWindowID windowID) CF_RETURNS_RETAINED {
-    if (CGSMainConnectionID == NULL || CGSCopySpacesForWindows == NULL) {
-        return NULL;
-    }
+static inline CFArrayRef _Nullable copyWindowIDs(CGWindowID windowID) CF_RETURNS_RETAINED {
     CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &windowID);
     if (number == NULL) {
         return NULL;
@@ -33,6 +31,14 @@ static inline CFArrayRef _Nullable copySpacesForWindow(CGWindowID windowID) CF_R
     const void *values[1] = { number };
     CFArrayRef windowIDs = CFArrayCreate(kCFAllocatorDefault, values, 1, &kCFTypeArrayCallBacks);
     CFRelease(number);
+    return windowIDs;
+}
+
+static inline CFArrayRef _Nullable copySpacesForWindow(CGWindowID windowID) CF_RETURNS_RETAINED {
+    if (CGSMainConnectionID == NULL || CGSCopySpacesForWindows == NULL) {
+        return NULL;
+    }
+    CFArrayRef windowIDs = copyWindowIDs(windowID);
     if (windowIDs == NULL) {
         return NULL;
     }
@@ -40,6 +46,41 @@ static inline CFArrayRef _Nullable copySpacesForWindow(CGWindowID windowID) CF_R
     CFArrayRef spaces = CGSCopySpacesForWindows(CGSMainConnectionID(), 0x7, windowIDs);
     CFRelease(windowIDs);
     return spaces;
+}
+
+// These SkyLight functions are absent from the public SDK. Resolve them
+// at runtime so older systems can use the standard window radius.
+static inline double windowCornerRadius(CGWindowID windowID) {
+    CFTypeRef (*queryWindows)(CGSConnectionID, CFArrayRef, uint32_t) = dlsym(RTLD_DEFAULT, "SLSWindowQueryWindows");
+    CFTypeRef (*copyIterator)(CFTypeRef) = dlsym(RTLD_DEFAULT, "SLSWindowQueryResultCopyWindows");
+    bool (*advance)(CFTypeRef) = dlsym(RTLD_DEFAULT, "SLSWindowIteratorAdvance");
+    CFArrayRef (*getRadii)(CFTypeRef) = dlsym(RTLD_DEFAULT, "SLSWindowIteratorGetCornerRadii");
+    if (!CGSMainConnectionID || !queryWindows || !copyIterator || !advance || !getRadii) {
+        return -1;
+    }
+    CFArrayRef ids = copyWindowIDs(windowID);
+    if (!ids) return -1;
+    CFTypeRef query = queryWindows(CGSMainConnectionID(), ids, 0);
+    CFRelease(ids);
+    if (!query) return -1;
+    CFTypeRef iterator = copyIterator(query);
+    CFRelease(query);
+    if (!iterator) return -1;
+
+    double radius = -1;
+    // Despite its Get name, SkyLight returns an owned array.
+    CFArrayRef radii = advance(iterator) ? getRadii(iterator) : NULL;
+    if (radii) {
+        if (CFArrayGetCount(radii) > 0) {
+            CFNumberRef first = CFArrayGetValueAtIndex(radii, 0);
+            if (CFGetTypeID(first) == CFNumberGetTypeID()) {
+                CFNumberGetValue(first, kCFNumberDoubleType, &radius);
+            }
+        }
+        CFRelease(radii);
+    }
+    CFRelease(iterator);
+    return radius;
 }
 
 // Swift imports this constant as mutable global state.

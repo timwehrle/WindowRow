@@ -16,24 +16,8 @@ struct ManagerMenu: View {
                 Text(spaceLabel)
                 Divider()
             }
-            Button("Previous Window") { delegate.manager.cycle(-1) }
-            Button("Next Window") { delegate.manager.cycle(1) }
-            Divider()
 
-            if delegate.manager.scrollEnabled {
-                let shortcuts = delegate.manager.settings.shortcuts
-
-                if let prev = shortcuts.previousWindow?.displayString,
-                   let next = shortcuts.nextWindow?.displayString
-                {
-                    Text("\(prev)  Previous    \(next)  Next")
-                }
-                Text(
-                    delegate.manager.settings.freeScrolling
-                        ? "Hold ⌥ and scroll to pan freely"
-                        : "Hold ⌥ and scroll to focus windows"
-                )
-            } else {
+            if !delegate.manager.scrollEnabled {
                 Text("Shortcuts unavailable — check Accessibility and resume")
             }
             Button("Pause Window Row", action: delegate.manager.pause)
