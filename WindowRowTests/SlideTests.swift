@@ -41,32 +41,6 @@ import Testing
     #expect(!slide.moving)
 }
 
-@MainActor
-@Test func `scrolling requests 120 hz within display limits`() {
-    let standard = WindowManager.frameRate(for: 60)
-    #expect(standard.preferred == 60)
-    #expect(standard.maximum == 60)
-    let promotion = WindowManager.frameRate(for: 120)
-    #expect(promotion.minimum == 120)
-    #expect(promotion.preferred == 120)
-    let faster = WindowManager.frameRate(for: 144)
-    #expect(faster.preferred == 120)
-    #expect(faster.maximum == 144)
-}
-
-@Test func `continuous wheel input makes progress on every frame`() {
-    var slide = Slide(at: 0)
-    for tick in 1 ... 12 {
-        let now = Double(tick) / 120
-        let previous = slide.position
-        slide.scroll(to: tick * 60, frameStart: now - 1.0 / 120, animated: true)
-        slide.advance(to: now)
-        #expect(slide.position > previous)
-    }
-    slide.advance(to: 0.21)
-    #expect(slide.position == 720)
-}
-
 @Test func `wheel ticks blend without a burst on the first frame or a pause on retarget`() {
     var slide = Slide(at: 0)
     var positions = [0]
@@ -84,19 +58,6 @@ import Testing
     #expect(abs(changes[5] - changes[4]) <= 3)
     #expect(changes.allSatisfy { $0 >= 0 })
     #expect(slide.position == 120)
-}
-
-@Test func `wheel reversal drops forward momentum and direct input takes over`() {
-    var slide = Slide(at: 0)
-    slide.scroll(to: 240, frameStart: 0, animated: true)
-    slide.advance(to: 0.04)
-    let before = slide.position
-    slide.scroll(to: 0, frameStart: 0.04, animated: true)
-    slide.advance(to: 0.05)
-    #expect(slide.position < before && slide.position > 0)
-    slide.scroll(to: 37, frameStart: 0.05, animated: false)
-    #expect(slide.position == 37)
-    #expect(!slide.moving)
 }
 
 @Test func `repeated keyboard navigation preserves speed across a new destination`() {

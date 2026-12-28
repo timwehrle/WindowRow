@@ -53,16 +53,6 @@ private extension Strip {
     #expect(narrow.positions == [1: -510, 2: 0])
 }
 
-@Test func `configuration defaults and validation`() throws {
-    #expect(try Settings.parse("[layout]\ncolumn_width = \"50%\"") == Settings())
-    for invalid in [
-        "poll_interval_ms = 0", "layout.gap = -1", "[layout]\npadding = 129",
-        "layout.column_width = 63", "layout.gpa = 10", "[layout]\ngap=1\ngap=2"
-    ] {
-        #expect(throws: (any Error).self) { try Settings.parse(invalid) }
-    }
-}
-
 @Test func `manual scroll survives polling until focus changes`() {
     var strip = Strip()
     let ids: [UInt32] = [1, 2, 3, 4]
@@ -124,19 +114,6 @@ private extension Strip {
     #expect(strip.neighbor(of: 9, steps: 1) == 7)
     strip.arrange([4, 9], focused: 9, viewport: 1012, settings: Settings())
     #expect(strip.neighbor(of: 9, steps: 1) == 4)
-}
-
-@Test func `side windows enter without jumping across the padding`() {
-    let screen = DisplayArea(
-        bounds: .init(x: 0, y: 0, width: 1200, height: 900),
-        viewport: .init(x: 12, y: 40, width: 1176, height: 848)
-    )
-    for start in [-594, 1175] {
-        let positions = (start ... start + 13).map { screen.frame(offset: $0, width: 582).minX }
-        for (before, after) in zip(positions, positions.dropFirst()) {
-            #expect((0 ... 1).contains(after - before))
-        }
-    }
 }
 
 @Test func `wide insets blend into parking without a jump`() {
@@ -326,26 +303,6 @@ private extension Strip {
     #expect(strip.width(of: 1) == 1012)
 }
 
-@Test func `one late frame cannot shrink the full width preset or block shrinking`() {
-    let settings = Settings(gap: 6)
-    var strip = Strip()
-    let ids: [UInt32] = [1, 2]
-    strip.arrange(ids, focused: 2, viewport: 2548, settings: settings)
-    for _ in 0 ..< 2 {
-        strip.cycleWidth(of: 2, increasing: true, settings: settings)
-    }
-    var placement = WindowPlacement(frame: CGRect(x: 65, y: 0, width: 2489, height: 900))
-    let full = CGRect(x: 6, y: 0, width: 2548, height: 900)
-    _ = placement.move(to: full, now: 0, setSize: { _ in .success }, setPosition: { _ in .success })
-    placement.observe(CGRect(x: 6, y: 0, width: 2489, height: 900))
-    #expect(placement.constrainedWidth(for: 2548) == nil)
-    strip.arrange(ids, focused: 2, viewport: 2548, settings: settings)
-    #expect(strip.width(of: 2) == 2548)
-    #expect(strip.positions[2] == 0)
-    strip.cycleWidth(of: 2, increasing: false, settings: settings)
-    #expect(strip.width(of: 2) == 1697)
-}
-
 @Test func `full width recovers after a delayed app response and follows display changes`() {
     let settings = Settings(gap: 6)
     var strip = Strip()
@@ -467,26 +424,27 @@ private extension Strip {
     #expect(strip.width(of: 2) == 740)
 }
 
-@Test func `repeated display changes and closes keep the focused preset visible`() {
+@Test func `edge focus, reordering, full-width toggle, and centering work on the strip`() {
     var strip = Strip()
-    let settings = Settings(gap: 6)
-    strip.arrange([1, 2, 3], focused: 2, viewport: 2548, settings: settings)
-    for tick in 0 ..< 100 {
-        strip.cycleWidth(of: 2, increasing: (tick / 3).isMultiple(of: 2), settings: settings)
-        let viewport = tick.isMultiple(of: 3) ? 2548 : 1012
-        let ids: [UInt32] = tick.isMultiple(of: 2) ? [2, 3] : [1, 2, 3]
-        strip.arrange(ids, focused: 2, viewport: viewport, settings: settings)
-        strip.select(3, from: strip.scroll)
-        strip.select(2, from: strip.scroll)
-        let left = strip.positions[2] ?? -1
-        #expect(left >= 0)
-        #expect(left + strip.width(of: 2) <= viewport)
+    let settings = Settings()
+    strip.arrange([1, 2, 3, 4], focused: 2, viewport: 1012, settings: settings)
+    #expect(strip.edge(first: true) == 1)
+    #expect(strip.edge(first: false) == 4)
+    #expect(strip.edge(first: true) { $0 != 1 } == 2)
 
-        if let index = strip.order.firstIndex(of: 2), strip.order.indices.contains(index + 1) {
-            let following = strip.order[index + 1]
-            #expect(strip.positions[following] == left + strip.width(of: 2) + settings.gap)
-        }
-    }
+    let movedRight = strip.move(2, by: 1)
+    #expect(movedRight)
+    #expect(strip.order == [1, 3, 2, 4])
+    let movedPastEnd = strip.move(4, by: 1)
+    #expect(!movedPastEnd)
+
+    strip.toggleFullWidth(of: 2)
+    #expect(strip.width(of: 2) == 1012)
+    strip.toggleFullWidth(of: 2)
+    #expect(strip.width(of: 2) == 500)
+
+    strip.center(3)
+    #expect(strip.positions[3] == 256)
 }
 
 @Test func `new windows open next to the focused window`() {

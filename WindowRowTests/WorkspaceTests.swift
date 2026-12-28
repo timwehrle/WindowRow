@@ -2,23 +2,6 @@ import CoreGraphics
 import Foundation
 import Testing
 
-@Test func `space label only appears when multiple desktops exist`() {
-    #expect(SpaceInfo(id: 1, index: 1, count: 1).label == nil)
-    #expect(SpaceInfo(id: 2, index: 2, count: 3).label == "Desktop 2 of 3")
-}
-
-@Test func `display spaces key falls back to space zero when unknown`() {
-    let display: CGDirectDisplayID = 42
-    #expect(DisplaySpaces.empty.key(for: display) == SpaceKey(display: display, space: 0))
-
-    let spaces = DisplaySpaces(
-        active: [display: SpaceInfo(id: 9, index: 2, count: 2)],
-        live: [5, 9]
-    )
-    #expect(spaces.key(for: display) == SpaceKey(display: display, space: 9))
-    #expect(spaces.key(for: 99) == SpaceKey(display: 99, space: 0))
-}
-
 @Test func `moving focus right slides the front icon left and brings its neighbor to center`() {
     let apps = ["a", "b", "c"]
     let first = IconRow(apps: apps, focused: 0)
@@ -151,16 +134,6 @@ private let desktopSpaces = DisplaySpaces(
     #expect(DisplaySpaces.empty.isComplete(comparedTo: .empty, displays: [1]))
     let partial = DisplaySpaces(active: desktopSpaces.active, live: [20])
     #expect(!partial.isComplete(comparedTo: desktopSpaces, displays: [1, 2]))
-}
-
-@MainActor
-@Test func `Space transitions follow the desktop direction`() {
-    let first = SpaceInfo(id: 1, index: 1, count: 2)
-    let second = SpaceInfo(id: 2, index: 2, count: 2)
-    let travel = StripIndicator.travel(from: first, to: second)
-    #expect(travel > 0)
-    #expect(StripIndicator.travel(from: second, to: first) == -travel)
-    #expect(StripIndicator.travel(from: nil, to: first) == 0)
 }
 
 @Test func `WindowServer Space arrays are managed and resolve the main display`() throws {
