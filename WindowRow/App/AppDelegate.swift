@@ -1,10 +1,8 @@
-import AppKit
 import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let manager = WindowManager()
-    private var settingsWindow: NSWindow?
     private var setupWindow: NSWindow?
     private var accessCheck: Task<Void, Never>?
 
@@ -85,21 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    func showSettings() {
-        if settingsWindow == nil {
-            let view = SettingsView(manager: manager)
-            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
-            window.title = "Window Row Settings"
-            window.styleMask = [.titled, .closable]
-            window.isReleasedWhenClosed = false
-            window.delegate = self
-            window.center()
-            settingsWindow = window
-        }
-        NSApp.activate()
-        settingsWindow?.makeKeyAndOrderFront(nil)
-    }
-
     func showSetup() {
         if setupWindow == nil {
             let view = SetupView(manager: manager) { [weak self] in self?.start() }
@@ -135,16 +118,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        if let window = notification.object as? NSWindow, window === settingsWindow {
-            settingsWindow = nil
-            return
-        }
         accessCheck?.cancel()
         accessCheck = nil
         setupWindow = nil
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        manager.pause()
+        manager.shutdown()
     }
 }

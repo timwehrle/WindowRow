@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ManagerMenu: View {
     let delegate: AppDelegate
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         switch delegate.manager.state {
@@ -26,11 +27,16 @@ struct ManagerMenu: View {
             Button("Resume Window Row", action: delegate.start)
         }
         Divider()
-        Button("Settings…", action: delegate.showSettings)
+        Button("Settings…", action: showSettings)
             .keyboardShortcut(",")
         Button("About Window Row", action: showAboutPanel)
         Button("Quit Window Row", action: quit)
             .keyboardShortcut("q")
+    }
+
+    private func showSettings() {
+        NSApp.activate()
+        openSettings()
     }
 
     private func showAboutPanel() {

@@ -13,10 +13,14 @@ struct WindowRowApp: App {
                     .renderingMode(.original)
                     .accessibilityLabel("Window Row")
             } else {
-                Image("MenuBarIcon")
+                Image(.menuBarIcon)
                     .renderingMode(.template)
                     .accessibilityLabel("Window Row")
             }
+        }
+
+        SwiftUI.Settings {
+            SettingsView(manager: delegate.manager)
         }
     }
 }
