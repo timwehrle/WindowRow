@@ -19,6 +19,7 @@ final class WindowManager {
     private(set) var state = State.setup
 
     private var polling: Task<Void, Never>?
+    private var windowCheck: Task<Void, Never>?
     private(set) var settings = Settings()
     private let desktop = Desktop()
     private let focusPanel = FocusPanel()
@@ -177,6 +178,7 @@ final class WindowManager {
         else { return false }
 
         scrolled = nil
+        lastScroll = 0
 
         if scrollDisplay != display {
             actions.removeAll()
@@ -330,11 +332,35 @@ extension WindowManager {
         // A user switch takes precedence even while desktop.perform is suspended.
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
 
-        if focusRequests.shouldYield(to: frontmost, navigating: navigation != nil) {
+        if state == .running {
+            Task { [observer] in await observer.observe(frontmost) }
+        }
+
+        if focusRequests.shouldYield(to: frontmost, navigating: navigation != nil)
+            || (scrolled != nil && displayLink != nil)
+        {
             cancelWork()
         }
         scrolled = nil
         refreshIfIdle()
+    }
+
+    func windowsChanged() {
+        refreshIfIdle()
+        scheduleWindowCheck()
+    }
+
+    private func scheduleWindowCheck() {
+        windowCheck?.cancel()
+        windowCheck = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(100))
+            } catch { return }
+            guard let self, !Task.isCancelled else { return }
+
+            windowCheck = nil
+            refreshIfIdle()
+        }
     }
 
     private func refreshIfIdle() {
@@ -519,6 +545,8 @@ extension WindowManager {
         worker?.task.cancel()
         worker = nil
         pending = false
+        windowCheck?.cancel()
+        windowCheck = nil
     }
 
     func pause() {

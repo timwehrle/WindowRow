@@ -120,10 +120,14 @@ actor Desktop {
 
     private var slides: [CGDirectDisplayID: Slide] = [:]
     private var transitions: [CGDirectDisplayID: ResizeTransition] = [:]
+    private var shifts: [CGDirectDisplayID: ColumnShifts] = [:]
     private var focusedWindow: CGWindowID?
 
     private var motionDisplay: CGDirectDisplayID? {
-        transitions.keys.first ?? slides.first { $0.value.moving }?.key ?? (renderer.busy ? screens.keys.first : nil)
+        transitions.keys.first
+            ?? shifts.first { $0.value.moving }?.key
+            ?? slides.first { $0.value.moving }?.key
+            ?? (renderer.busy ? screens.keys.first : nil)
     }
 
     private var focusedDisplay: CGDirectDisplayID? {
@@ -248,12 +252,15 @@ actor Desktop {
             slide.advance(to: time, frameStart: frameStart)
             slides[display] = slide
 
-            guard transitions[display] != nil || slide.position != previous else { continue }
+            guard transitions[display] != nil || shifts[display] != nil || slide.position != previous else { continue }
 
             transitions[display]?.advance(to: time, frameStart: frameStart, animated: animated)
+            shifts[display]?.advance(to: time, frameStart: frameStart, animated: animated)
             render(display, offset: slide.position, animationFrame: true)
 
             if transitions[display]?.moving == false { transitions[display] = nil }
+
+            if shifts[display]?.moving == false { shifts[display] = nil }
         }
         renderer.submitFrames()
         return (motionDisplay != nil, settledFocusRing())
@@ -362,7 +369,7 @@ extension Desktop {
                 animated: animateLayout && !switchedDisplays.contains(display)
             )
         }
-        let target = settleFocus(on: request.scrolled, current: scan.focused)
+        let target = settleFocus(on: request.scrolled, current: scan.focus.window())
         let activeDisplay = focusedDisplay ?? request.fallback
         return .ready(Snapshot(
             presentation: presentation(on: activeDisplay),
@@ -382,7 +389,7 @@ extension Desktop {
 
         let sample = SpaceScan(
             displays: displays, spaces: currentSpaces, groups: scan.groups,
-            frames: frames, focus: scan.focused, previous: previous
+            frames: frames, focus: scan.focus.window(), previous: previous
         )
 
         if sample.needsConfirmation(
@@ -409,7 +416,7 @@ extension Desktop {
         spaces = currentSpaces
         existingWindows = visible.existing
 
-        let candidate = scan.focused ?? focusedWindow
+        let candidate = scan.focus.window(fallback: focusedWindow)
         let focused: CGWindowID? = candidate.flatMap { id in
             guard let frontmost = request.frontmost, visible.owners[id] == frontmost,
                   scan.groups.values.contains(where: { $0.contains(id) }) else { return nil }
@@ -422,6 +429,7 @@ extension Desktop {
                 && request.screens[$0.key] != nil
                 && !switchedDisplays.contains($0.key)
         }
+        shifts = shifts.filter { slides[$0.key] != nil }
         groups = scan.groups
         renderer.observe(scan.windows, visible: visible)
         screens = request.screens
@@ -466,9 +474,11 @@ private extension Desktop {
         guard area.width >= 64, area.height >= 64 else { return }
 
         let key = spaceKey(for: display)
+        let previousOffsets = animated && preset == nil && resize == nil ? stripOffsets(for: display, key: key) : [:]
+        let visible = orderedWindows(for: display, key: key)
         let target = moving.flatMap { id in renderer.placements[id].map { (id, Int($0.frame.midX - area.minX)) } }
         let strip = strips[key, default: Strip()].arrange(
-            groups[display] ?? [],
+            visible,
             focused: focused,
             viewport: Int(area.width),
             settings: settings,
@@ -481,13 +491,32 @@ private extension Desktop {
         )
         var slide = slides[display] ?? Slide(at: strip.scroll)
         let now = CACurrentMediaTime()
-        slide.aim(at: strip.scroll, now: now, animated: animated && resize == nil)
-        slides[display] = slide
         let previous = transitions.removeValue(forKey: display)
+        shifts.removeValue(forKey: display)
+        let presetStart = animated ? preset.flatMap { renderer.targetFrame($0) }.map { Int($0.width.rounded()) } : nil
+        let sharedDuration: TimeInterval? = if let preset, let presetStart {
+            Slide.duration(for: max(abs(strip.scroll - slide.position), abs(strip.width(of: preset) - presetStart)))
+        } else {
+            nil
+        }
 
-        if animated, let preset, let frame = renderer.targetFrame(preset) {
+        if !previousOffsets.isEmpty,
+           let columnShifts = ColumnShifts(
+               strip: strip, previousOffsets: previousOffsets, now: now,
+               scrollDistance: abs(strip.scroll - slide.position)
+           )
+        {
+            shifts[display] = columnShifts
+            slide.aim(at: strip.scroll, now: now, animated: true, duration: columnShifts.duration)
+        } else {
+            slide.aim(at: strip.scroll, now: now, animated: animated && resize == nil, duration: sharedDuration)
+        }
+        slides[display] = slide
+
+        if let preset, let presetStart {
             transitions[display] = ResizeTransition(
-                preset: preset, strip: strip, start: Int(frame.width.rounded()), now: now, previous: previous
+                preset: preset, strip: strip, start: presetStart, now: now,
+                previous: previous, duration: sharedDuration
             )
         } else if animated, let resize {
             transitions[display] = ResizeTransition(resize: resize, strip: strip, now: now) { id in
@@ -500,6 +529,26 @@ private extension Desktop {
         )
     }
 
+    func stripOffsets(for display: CGDirectDisplayID, key: SpaceKey) -> [CGWindowID: Int] {
+        guard let strip = strips[key], !strip.order.isEmpty else { return [:] }
+
+        let activeShifts = shifts[display]
+        return Dictionary(uniqueKeysWithValues: strip.order.enumerated().map { index, id in
+            (id, strip.leftEdge(at: index, scrollOffset: 0) + (activeShifts?.offset(for: id) ?? 0))
+        })
+    }
+
+    func orderedWindows(for display: CGDirectDisplayID, key: SpaceKey) -> [CGWindowID] {
+        let visible = groups[display] ?? []
+        guard strips[key]?.order.isEmpty != false else { return visible }
+
+        return visible.sorted { first, second in
+            let left = renderer.placements[first]?.frame.minX ?? 0
+            let right = renderer.placements[second]?.frame.minX ?? 0
+            return left == right ? first < second : left < right
+        }
+    }
+
     func render(
         _ display: CGDirectDisplayID,
         offset: Int,
@@ -510,7 +559,7 @@ private extension Desktop {
 
         renderer.render(
             strip, on: screen, offset: offset, transition: transitions[display],
-            excluding: excluding, animationFrame: animationFrame, applySizes: applySizes
+            shifts: shifts[display], excluding: excluding, animationFrame: animationFrame, applySizes: applySizes
         )
     }
 }
@@ -520,7 +569,7 @@ private extension Desktop {
         var windows: [CGWindowID: AXUIElement] = [:]
         var groups: [CGDirectDisplayID: [CGWindowID]] = [:]
         var minimized: Set<CGWindowID> = []
-        var focused: CGWindowID?
+        var focus = FocusSample.unavailable
     }
 
     func scanWindows(
@@ -574,7 +623,9 @@ private extension Desktop {
         guard let items = try app.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return false }
 
         if pid == request.frontmost {
-            scan.focused = try app.element(kAXFocusedWindowAttribute)?.windowID()
+            try scan.focus.read { () throws(AXTimeout) in
+                try app.element(kAXFocusedWindowAttribute)?.windowID()
+            }
         }
 
         // Commit the process together so a timeout halfway through cannot

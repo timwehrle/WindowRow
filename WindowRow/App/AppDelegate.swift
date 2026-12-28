@@ -12,11 +12,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NotificationCenter.default.addObserver(
             self, selector: #selector(activated), name: .windowFocusChanged, object: nil
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(windowsChanged), name: .windowStructureChanged, object: nil
+        )
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(
             self,
             selector: #selector(activated),
             name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
+        workspace.addObserver(
+            self,
+            selector: #selector(windowsChanged),
+            name: NSWorkspace.didLaunchApplicationNotification,
             object: nil
         )
         workspace.addObserver(
@@ -47,6 +56,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func activated() {
         manager.focusChanged()
+    }
+
+    @objc private func windowsChanged() {
+        manager.windowsChanged()
     }
 
     @objc private func spaceChanged() {

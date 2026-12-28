@@ -266,3 +266,104 @@ import Testing
     #expect(!transition.moving)
     #expect(previous == CGFloat(strip.width(of: 1)))
 }
+
+@Test func `preset resize and viewport scroll share a synchronized duration`() throws {
+    let settings = Settings()
+    var strip = Strip()
+    strip.arrange([1, 2], focused: 2, viewport: 1012, settings: settings)
+    strip.cycleWidth(of: 2, increasing: true, settings: settings)
+    strip.arrange([1, 2], focused: 2, viewport: 1012, settings: settings)
+    let duration = Slide.duration(for: max(abs(strip.scroll), abs(strip.width(of: 2) - 500)))
+    var slide = Slide(at: 0)
+    slide.aim(at: strip.scroll, now: 0, animated: true, duration: duration)
+    var transition = try #require(ResizeTransition(
+        preset: 2, strip: strip, start: 500, now: 0, duration: duration
+    ))
+    let area = CGRect(x: 0, y: 0, width: 1012, height: 600)
+    let screen = DisplayArea(bounds: area, viewport: area)
+    for tick in 1 ... 12 {
+        let time = duration * Double(tick) / 12
+        let start = duration * Double(tick - 1) / 12
+        slide.advance(to: time, frameStart: start)
+        transition.advance(to: time, frameStart: start, animated: true)
+        let left = strip.leftEdge(at: 1, scrollOffset: slide.position)
+        let frame = transition.frame(on: screen, offset: left)
+        #expect(frame.maxX == area.maxX)
+        if tick == 6 { #expect(slide.moving && transition.moving) }
+    }
+    #expect(!slide.moving && !transition.moving)
+}
+
+@Test func `a lone window stays centered through both directions of a preset wrap`() throws {
+    let area = CGRect(x: 12, y: 30, width: 1012, height: 600)
+    let screen = DisplayArea(bounds: area, viewport: area)
+    let settings = Settings()
+    var strip = Strip()
+    strip.arrange([1], focused: 1, viewport: 1012, settings: settings)
+    for increasing in [true, true, true, false] {
+        let start = strip.width(of: 1)
+        strip.cycleWidth(of: 1, increasing: increasing, settings: settings)
+        strip.arrange([1], focused: 1, viewport: 1012, settings: settings)
+        var transition = try #require(ResizeTransition(preset: 1, strip: strip, start: start, now: 0))
+        let left = strip.leftEdge(at: 0, scrollOffset: strip.scroll)
+        for tick in 0 ... 12 {
+            let time = Double(tick) / 60
+            transition.advance(to: time, frameStart: time - 1.0 / 60, animated: true)
+            let frame = transition.frame(on: screen, offset: left)
+            try #require(abs(frame.midX - area.midX) <= 0.5)
+        }
+        #expect(transition.frame(on: screen, offset: left).minX == area.minX + CGFloat(left))
+    }
+}
+
+@Test func `opening and closing a second window smoothly glides the first between center and left`() throws {
+    let settings = Settings()
+    var strip = Strip()
+    strip.arrange([1], focused: 1, viewport: 1012, settings: settings)
+    let centered = [UInt32(1): strip.leftEdge(at: 0, scrollOffset: 0)]
+    strip.arrange([1, 2], focused: 2, viewport: 1012, settings: settings)
+    var split = try #require(ColumnShifts(strip: strip, previousOffsets: centered, now: 0))
+    #expect(strip.leftEdge(at: 0, scrollOffset: 0) + split.offset(for: 1) == 256)
+    #expect(split.offset(for: 2) == 0)
+    split.advance(to: split.duration / 2, frameStart: 0, animated: true)
+    #expect((1 ..< 256).contains(split.offset(for: 1)))
+    split.advance(to: split.duration, frameStart: split.duration / 2, animated: true)
+    #expect(!split.moving)
+    #expect(split.offset(for: 1) == 0)
+
+    let left = [UInt32(1): strip.leftEdge(at: 0, scrollOffset: 0)]
+    strip.arrange([1], focused: 1, viewport: 1012, settings: settings)
+    var recenter = try #require(ColumnShifts(strip: strip, previousOffsets: left, now: 0))
+    #expect(strip.leftEdge(at: 0, scrollOffset: 0) + recenter.offset(for: 1) == 0)
+    recenter.advance(to: recenter.duration / 2, frameStart: 0, animated: false)
+    #expect(!recenter.moving)
+    #expect(recenter.offset(for: 1) == 0)
+}
+
+@Test func `inserting or closing a middle window smoothly parts and closes following columns`() throws {
+    let settings = Settings()
+    var strip = Strip()
+    strip.arrange([1, 2], focused: 1, viewport: 1012, settings: settings)
+    let beforeInsert = Dictionary(uniqueKeysWithValues: strip.order.enumerated().map {
+        ($0.element, strip.leftEdge(at: $0.offset, scrollOffset: 0))
+    })
+    strip.arrange([3, 1, 2], focused: 3, viewport: 1012, settings: settings)
+    var parted = try #require(ColumnShifts(strip: strip, previousOffsets: beforeInsert, now: 0))
+    #expect(parted.offset(for: 1) == 0)
+    #expect(parted.offset(for: 3) == 0)
+    #expect(strip.leftEdge(at: 2, scrollOffset: 0) + parted.offset(for: 2) == 512)
+    parted.advance(to: parted.duration, frameStart: 0, animated: true)
+    #expect(!parted.moving)
+    #expect(strip.leftEdge(at: 2, scrollOffset: 0) + parted.offset(for: 2) == 1024)
+
+    let beforeClose = Dictionary(uniqueKeysWithValues: strip.order.enumerated().map {
+        ($0.element, strip.leftEdge(at: $0.offset, scrollOffset: 0))
+    })
+    strip.arrange([1, 2], focused: 1, viewport: 1012, settings: settings)
+    var closed = try #require(ColumnShifts(strip: strip, previousOffsets: beforeClose, now: 0))
+    #expect(closed.offset(for: 1) == 0)
+    #expect(strip.leftEdge(at: 1, scrollOffset: 0) + closed.offset(for: 2) == 1024)
+    closed.advance(to: closed.duration, frameStart: 0, animated: true)
+    #expect(!closed.moving)
+    #expect(strip.leftEdge(at: 1, scrollOffset: 0) + closed.offset(for: 2) == 512)
+}

@@ -92,14 +92,16 @@ struct WindowRenderer {
 
     mutating func render(
         _ strip: Strip, on screen: DisplayArea, offset: Int, transition: ResizeTransition?,
-        excluding: CGWindowID? = nil, animationFrame: Bool, applySizes: Bool = false
+        shifts: ColumnShifts? = nil, excluding: CGWindowID? = nil, animationFrame: Bool, applySizes: Bool = false
     ) {
         for (index, id) in strip.order.enumerated() where id != excluding {
             guard !Task.isCancelled else { return }
             guard let window = windows[id], let pid = owners[id], recovery.canMove(pid, now: CACurrentMediaTime()),
                   var placement = placements[id] else { continue }
 
-            let left = strip.leftEdge(at: index, scrollOffset: offset) + (transition?.shift(at: index) ?? 0)
+            let left = strip.leftEdge(at: index, scrollOffset: offset)
+                + (transition?.shift(at: index) ?? 0)
+                + (shifts?.offset(for: id) ?? 0)
             var frame: CGRect = if let transition, transition.id == id {
                 transition.frame(on: screen, offset: left)
             } else {

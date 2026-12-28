@@ -3,6 +3,7 @@ import Foundation
 
 extension Notification.Name {
     static let windowFocusChanged = Notification.Name("WindowRow.windowFocusChanged")
+    static let windowStructureChanged = Notification.Name("WindowRow.windowStructureChanged")
 }
 
 /// Workspace notifications cover app switches. Only the active app needs an
@@ -20,8 +21,11 @@ actor FocusObserver {
         guard let pid, pid != getpid() else { return }
 
         var observer: AXObserver?
-        let result = AXObserverCreate(pid, { _, _, _, _ in
-            NotificationCenter.default.post(name: .windowFocusChanged, object: nil)
+        let result = AXObserverCreate(pid, { _, _, notification, _ in
+            let name: Notification.Name = (notification as String) == kAXFocusedWindowChangedNotification
+                ? .windowFocusChanged
+                : .windowStructureChanged
+            NotificationCenter.default.post(name: name, object: nil)
         }, &observer)
         guard result == .success, let observer else { return }
 
@@ -30,6 +34,8 @@ actor FocusObserver {
         guard AXObserverAddNotification(observer, app, kAXFocusedWindowChangedNotification as CFString, nil) == .success
         else { return }
 
+        _ = AXObserverAddNotification(observer, app, kAXWindowCreatedNotification as CFString, nil)
+        _ = AXObserverAddNotification(observer, app, kAXUIElementDestroyedNotification as CFString, nil)
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         current = (pid, observer)
     }
@@ -62,5 +68,23 @@ struct FocusCoordinator {
 
     mutating func didScan() {
         issued = nil
+    }
+}
+
+/// A timeout leaves the previous focus eligible for reuse. A successful
+/// lookup with no focused window must clear it.
+enum FocusSample {
+    case unavailable
+    case observed(CGWindowID?)
+
+    mutating func read(_ lookup: () throws(AXTimeout) -> CGWindowID?) throws(AXTimeout) {
+        self = try .observed(lookup())
+    }
+
+    func window(fallback: CGWindowID? = nil) -> CGWindowID? {
+        switch self {
+        case .unavailable: fallback
+        case let .observed(id): id
+        }
     }
 }

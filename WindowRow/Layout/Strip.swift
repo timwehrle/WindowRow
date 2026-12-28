@@ -139,12 +139,24 @@ struct Strip {
         constrainedWidth: (CGWindowID, Int) -> Int? = { _, _ in nil },
         retainMissing: (CGWindowID) -> Bool = { _ in false }
     ) -> Strip {
+        // The release scan can add or remove windows. Only share a divider
+        // with the same visible neighbor from the previous layout.
+        let initialLayout = order.isEmpty
+        let divider = resize.flatMap { visibleNeighbor(for: $0) }
+
         // WindowServer reports front-to-back order, which changes whenever focus moves.
         let live = Set(visible)
+        let hadSlots = !slots.isEmpty
         slots.removeAll { !live.contains($0) && !retainMissing($0) }
         var known = Set(slots)
+        var insertAt = hadSlots ? focus.flatMap { slots.firstIndex(of: $0) }.map { $0 + 1 } : nil
         for id in visible where known.insert(id).inserted {
-            slots.append(id)
+            if let index = insertAt {
+                slots.insert(id, at: index)
+                insertAt = index + 1
+            } else {
+                slots.append(id)
+            }
         }
         order = slots.filter(live.contains)
 
@@ -153,7 +165,8 @@ struct Strip {
         )
 
         if let resize {
-            adjustWidths(resize, viewport: viewport)
+            let adjacent = neighbor(for: resize)
+            adjustWidths(resize, neighbor: initialLayout || adjacent == divider ? adjacent : nil)
         }
         let previousFocus = focus
 
@@ -248,11 +261,11 @@ struct Strip {
         widths[id] = width
     }
 
-    private mutating func adjustWidths(_ resize: Resize, viewport: Int) {
+    private mutating func adjustWidths(_ resize: Resize, neighbor: CGWindowID?) {
         guard order.contains(resize.id) else { return }
 
         let requested = min(viewport, max(64, resize.width))
-        guard let neighbor = neighbor(for: resize) else {
+        guard let neighbor else {
             setFixedWidth(requested, for: resize.id)
             return
         }
@@ -265,8 +278,21 @@ struct Strip {
         setFixedWidth(total - adjusted, for: neighbor)
     }
 
+    private func visibleNeighbor(for resize: Resize) -> CGWindowID? {
+        guard let id = neighbor(for: resize), let index = order.firstIndex(of: id) else { return nil }
+
+        let left = offsets[index] - scroll
+        return left + width(of: id) > 0 && left < viewport ? id : nil
+    }
+
     private mutating func updateOffsets(gap: Int) {
         offsets.removeAll(keepingCapacity: true)
+
+        if order.count == 1, let only = order.first {
+            offsets.append(max(0, (viewport - width(of: only)) / 2))
+            return
+        }
+
         var offset = 0
         for id in order {
             offsets.append(offset)

@@ -19,8 +19,13 @@ struct Slide {
 
     var moving: Bool { position != destination }
 
-    mutating func aim(at target: Int, now: TimeInterval, animated: Bool) {
-        let duration = abs(target - position) < 120 ? 0.095 : 0.18
+    static func duration(for distance: Int) -> TimeInterval {
+        let span = min(1.0, Double(abs(distance)) / 400.0)
+        return 0.095 + 0.085 * span
+    }
+
+    mutating func aim(at target: Int, now: TimeInterval, animated: Bool, duration: TimeInterval? = nil) {
+        let duration = duration ?? Self.duration(for: target - position)
         retarget(target, at: now, duration: duration, animated: animated, paced: true)
     }
 
@@ -86,7 +91,9 @@ struct Slide {
 /// while a preset also shifts every column after the resized window.
 struct ResizeTransition {
     let id: CGWindowID
-    private let anchorRight: Bool
+    private enum Anchor { case left, center, right }
+
+    private let anchor: Anchor
     private let presetIndex: Int?
     private let targetWidth: Int
     private var width: Slide
@@ -98,18 +105,21 @@ struct ResizeTransition {
               start != strip.width(of: neighbor) else { return nil }
 
         id = neighbor
-        anchorRight = resize.edge == .right
+        anchor = resize.edge == .right ? .right : .left
         presetIndex = nil
         targetWidth = strip.width(of: neighbor)
         width = Slide(at: start)
         width.aim(at: targetWidth, now: now, animated: true)
     }
 
-    init?(preset id: CGWindowID, strip: Strip, start: Int, now: TimeInterval, previous: Self? = nil) {
+    init?(
+        preset id: CGWindowID, strip: Strip, start: Int, now: TimeInterval,
+        previous: Self? = nil, duration: TimeInterval? = nil
+    ) {
         guard let index = strip.order.firstIndex(of: id), start != strip.width(of: id) else { return nil }
 
         self.id = id
-        anchorRight = false
+        anchor = strip.order.count == 1 ? .center : .left
         presetIndex = index
         targetWidth = strip.width(of: id)
 
@@ -118,7 +128,7 @@ struct ResizeTransition {
         } else {
             width = Slide(at: start)
         }
-        width.aim(at: targetWidth, now: now, animated: true)
+        width.aim(at: targetWidth, now: now, animated: true, duration: duration)
     }
 
     mutating func advance(to time: TimeInterval, frameStart: TimeInterval, animated: Bool) {
@@ -142,7 +152,64 @@ struct ResizeTransition {
     }
 
     func frame(on screen: DisplayArea, offset: Int) -> CGRect {
-        let left = anchorRight ? offset + targetWidth - width.position : offset
+        let left = switch anchor {
+        case .left: offset
+        case .center: max(0, (Int(screen.viewport.width) - width.position) / 2)
+        case .right: offset + targetWidth - width.position
+        }
         return screen.frame(offset: left, width: width.position)
+    }
+}
+
+/// Smoothly glides already-placed columns to their new strip positions when
+/// windows open, close, or transition between centered and split layouts.
+struct ColumnShifts {
+    let duration: TimeInterval
+    private var slides: [CGWindowID: Slide] = [:]
+
+    var moving: Bool { slides.values.contains(where: \.moving) }
+
+    init?(
+        strip: Strip,
+        previousOffsets: [CGWindowID: Int],
+        now: TimeInterval,
+        scrollDistance: Int = 0
+    ) {
+        var deltas: [CGWindowID: Int] = [:]
+        for (index, id) in strip.order.enumerated() {
+            guard let old = previousOffsets[id] else { continue }
+
+            let delta = old - strip.leftEdge(at: index, scrollOffset: 0)
+            guard delta != 0 else { continue }
+
+            deltas[id] = delta
+        }
+        guard !deltas.isEmpty else { return nil }
+
+        let distance = max(scrollDistance, deltas.values.map(abs).max() ?? 0)
+        duration = Slide.duration(for: distance)
+        for (id, delta) in deltas {
+            var slide = Slide(at: delta)
+            slide.aim(at: 0, now: now, animated: true, duration: duration)
+            slides[id] = slide
+        }
+    }
+
+    func offset(for id: CGWindowID) -> Int {
+        slides[id]?.position ?? 0
+    }
+
+    mutating func advance(to time: TimeInterval, frameStart: TimeInterval, animated: Bool) {
+        for id in Array(slides.keys) {
+            if animated {
+                slides[id]?.advance(to: time, frameStart: frameStart)
+            } else {
+                slides[id] = Slide(at: 0)
+            }
+
+            if slides[id]?.moving == false {
+                slides[id] = nil
+            }
+        }
     }
 }

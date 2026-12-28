@@ -265,7 +265,7 @@ private extension Strip {
 
     strip.arrange([1, 3], focused: 1, viewport: 900, settings: settings)
     strip.arrange([1, 2, 3], focused: 1, viewport: 900, settings: settings)
-    #expect(strip.order == [1, 3, 2])
+    #expect(strip.order == [1, 2, 3])
     #expect(strip.width(of: 2) == 400)
 }
 
@@ -286,7 +286,9 @@ private extension Strip {
     var strip = Strip()
     let ids: [UInt32] = [1, 2, 3]
     strip.arrange(ids, focused: 2, viewport: 1012, settings: settings)
-    for (increase, expected) in [(true, 671), (true, 1012), (true, 329), (false, 1012), (false, 671), (false, 500)] {
+    for (increase, expected) in [
+        (true, 671), (true, 1012), (true, 329), (false, 1012), (false, 671), (false, 500)
+    ] {
         strip.cycleWidth(of: 2, increasing: increase, settings: settings)
         strip.arrange(ids, focused: 2, viewport: 1012, settings: settings)
         #expect(ids.map(strip.width) == [500, expected, 500])
@@ -324,7 +326,7 @@ private extension Strip {
     #expect(strip.width(of: 1) == 1012)
 }
 
-@Test func `one late frame cannot shrink the full width preset or break wrapping`() {
+@Test func `one late frame cannot shrink the full width preset or block shrinking`() {
     let settings = Settings(gap: 6)
     var strip = Strip()
     let ids: [UInt32] = [1, 2]
@@ -340,8 +342,8 @@ private extension Strip {
     strip.arrange(ids, focused: 2, viewport: 2548, settings: settings)
     #expect(strip.width(of: 2) == 2548)
     #expect(strip.positions[2] == 0)
-    strip.cycleWidth(of: 2, increasing: true, settings: settings)
-    #expect(strip.width(of: 2) == 845)
+    strip.cycleWidth(of: 2, increasing: false, settings: settings)
+    #expect(strip.width(of: 2) == 1697)
 }
 
 @Test func `full width recovers after a delayed app response and follows display changes`() {
@@ -470,7 +472,7 @@ private extension Strip {
     let settings = Settings(gap: 6)
     strip.arrange([1, 2, 3], focused: 2, viewport: 2548, settings: settings)
     for tick in 0 ..< 100 {
-        strip.cycleWidth(of: 2, increasing: true, settings: settings)
+        strip.cycleWidth(of: 2, increasing: (tick / 3).isMultiple(of: 2), settings: settings)
         let viewport = tick.isMultiple(of: 3) ? 2548 : 1012
         let ids: [UInt32] = tick.isMultiple(of: 2) ? [2, 3] : [1, 2, 3]
         strip.arrange(ids, focused: 2, viewport: viewport, settings: settings)
@@ -479,8 +481,56 @@ private extension Strip {
         let left = strip.positions[2] ?? -1
         #expect(left >= 0)
         #expect(left + strip.width(of: 2) <= viewport)
-        #expect(strip.positions[3] == left + strip.width(of: 2) + settings.gap)
 
-        if tick % 4 == 1 { #expect(strip.width(of: 2) == viewport) }
+        if let index = strip.order.firstIndex(of: 2), strip.order.indices.contains(index + 1) {
+            let following = strip.order[index + 1]
+            #expect(strip.positions[following] == left + strip.width(of: 2) + settings.gap)
+        }
+    }
+}
+
+@Test func `new windows open next to the focused window`() {
+    var strip = Strip()
+    let settings = Settings()
+    strip.arrange([1, 2, 3, 4], focused: 2, viewport: 1012, settings: settings)
+    strip.arrange([5, 1, 2, 3, 4], focused: 5, viewport: 1012, settings: settings)
+    #expect(strip.order == [1, 2, 5, 3, 4])
+}
+
+@Test func `a single narrower window centers in the viewport`() {
+    var strip = Strip()
+    let settings = Settings()
+    strip.arrange([1], focused: 1, viewport: 1012, settings: settings)
+    #expect(strip.width(of: 1) == 500)
+    #expect(strip.positions == [1: 256])
+    strip.arrange([1, 2], focused: 2, viewport: 1012, settings: settings)
+    #expect(strip.positions == [1: 0, 2: 512])
+}
+
+@Test func `dragging a window edge does not resize an offscreen neighbor`() {
+    var strip = Strip()
+    let settings = Settings()
+    let ids: [UInt32] = [1, 2, 3]
+    strip.arrange(ids, focused: 2, viewport: 1012, settings: settings)
+    strip.arrange(
+        ids, focused: 2, viewport: 1012, settings: settings,
+        resize: .init(id: 2, edge: .right, width: 650)
+    )
+    #expect(strip.width(of: 2) == 650)
+    #expect(strip.width(of: 3) == 500)
+}
+
+@Test func `closing a window during a drag cannot transfer its divider to another window`() {
+    let settings = Settings()
+    for remaining: [UInt32] in [[2, 3], [1, 3]] {
+        var strip = Strip()
+        strip.arrange([1, 2, 3], focused: 2, viewport: 1012, settings: settings)
+        let dragged: UInt32 = remaining.contains(2) ? 2 : 1
+        strip.arrange(
+            remaining, focused: dragged, viewport: 1012, settings: settings,
+            resize: .init(id: dragged, edge: .right, width: 650)
+        )
+        #expect(strip.width(of: dragged) == 650)
+        #expect(strip.width(of: 3) == 500)
     }
 }

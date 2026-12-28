@@ -488,3 +488,16 @@ private extension FrameScheduler {
     renderer.apply([missed], now: 0.10)
     #expect(renderer.recovery.isWaiting(40))
 }
+
+@Test func `focus timeouts preserve the previous window but confirmed loss clears it`() throws {
+    var sample = FocusSample.unavailable
+    #expect(throws: AXTimeout.self) {
+        try sample.read { () throws(AXTimeout) in throw AXTimeout() }
+    }
+    #expect(sample.window() == nil)
+    #expect(sample.window(fallback: 42) == 42)
+    try sample.read { nil }
+    #expect(sample.window(fallback: 42) == nil)
+    try sample.read { 7 }
+    #expect(sample.window(fallback: 42) == 7)
+}
