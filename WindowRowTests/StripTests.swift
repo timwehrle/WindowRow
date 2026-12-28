@@ -520,6 +520,32 @@ private extension Strip {
     #expect(strip.width(of: 3) == 500)
 }
 
+@Test func `initial layout adopts existing preset widths but tiles new windows to default`() {
+    let settings = Settings(gap: 6)
+    var strip = Strip()
+    let existing: [UInt32: Int] = [1: 2548, 2: 1694, 3: 920]
+    strip.arrange(
+        [1, 2, 3],
+        focused: 1,
+        viewport: 2548,
+        settings: settings,
+        initialWidth: { existing[$0] }
+    )
+    #expect(strip.width(of: 1) == 2548)
+    #expect(strip.width(of: 2) == 1697)
+    #expect(strip.width(of: 3) == 1271)
+
+    // Newly opened windows on an active strip still start at the default width.
+    strip.arrange(
+        [1, 2, 3, 4],
+        focused: 4,
+        viewport: 2548,
+        settings: settings,
+        initialWidth: { $0 == 4 ? 2548 : nil }
+    )
+    #expect(strip.width(of: 4) == 1271)
+}
+
 @Test func `closing a window during a drag cannot transfer its divider to another window`() {
     let settings = Settings()
     for remaining: [UInt32] in [[2, 3], [1, 3]] {

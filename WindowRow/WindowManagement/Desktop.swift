@@ -487,6 +487,7 @@ private extension Desktop {
             constrainedWidth: { id, requested in
                 renderer.placements[id]?.constrainedWidth(for: requested)
             },
+            initialWidth: { initialWidth(of: $0, in: area) },
             retainMissing: existingWindows.contains
         )
         var slide = slides[display] ?? Slide(at: strip.scroll)
@@ -527,6 +528,12 @@ private extension Desktop {
             display, offset: slide.position, excluding: held ? moving : nil,
             animationFrame: preset != nil && (animated || renderer.busy), applySizes: preset != nil
         )
+    }
+
+    func initialWidth(of id: CGWindowID, in area: CGRect) -> Int? {
+        guard let frame = renderer.placements[id]?.frame, frame.height >= area.height - 16 else { return nil }
+
+        return min(Int(area.width), Int(frame.width.rounded()))
     }
 
     func stripOffsets(for display: CGDirectDisplayID, key: SpaceKey) -> [CGWindowID: Int] {

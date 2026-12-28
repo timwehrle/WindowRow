@@ -137,6 +137,7 @@ struct Strip {
         drag: (id: CGWindowID, center: Int)? = nil,
         resize: Resize? = nil,
         constrainedWidth: (CGWindowID, Int) -> Int? = { _, _ in nil },
+        initialWidth: (CGWindowID) -> Int? = { _ in nil },
         retainMissing: (CGWindowID) -> Bool = { _ in false }
     ) -> Strip {
         // The release scan can add or remove windows. Only share a divider
@@ -161,7 +162,8 @@ struct Strip {
         order = slots.filter(live.contains)
 
         let anchor = resolveWidths(
-            known: known, viewport: viewport, settings: settings, constrainedWidth: constrainedWidth
+            known: known, viewport: viewport, settings: settings,
+            constrainedWidth: constrainedWidth, adoptWidths: !hadSlots, initialWidth: initialWidth
         )
 
         if let resize {
@@ -232,7 +234,9 @@ struct Strip {
 
     private mutating func resolveWidths(
         known: Set<CGWindowID>, viewport: Int, settings: Settings,
-        constrainedWidth: (CGWindowID, Int) -> Int?
+        constrainedWidth: (CGWindowID, Int) -> Int?,
+        adoptWidths: Bool = false,
+        initialWidth: (CGWindowID) -> Int? = { _ in nil }
     ) -> Int? {
         let column = settings.columnWidth ?? max(64, (viewport - settings.gap) / 2)
         let step = column + settings.gap
@@ -243,6 +247,17 @@ struct Strip {
         defaultWidth = min(viewport, column)
         defaultStep = step
         preferences = preferences.filter { known.contains($0.key) }
+
+        if adoptWidths {
+            for id in order where preferences[id] == nil {
+                guard let current = initialWidth(id),
+                      abs(current - defaultWidth) > 8,
+                      let preset = matchingPreset(for: current, choices: settings.preferredWidths)
+                else { continue }
+
+                preferences[id] = preset
+            }
+        }
         widths.removeAll(keepingCapacity: true)
         for id in order {
             let requested = requestedWidth(of: id)
@@ -254,6 +269,15 @@ struct Strip {
             }
         }
         return anchor
+    }
+
+    private func matchingPreset(for width: Int, choices: [Int]) -> Width? {
+        choices
+            .map(Width.preset)
+            .map { ($0, abs($0.points(viewport: viewport, gap: gap) - width)) }
+            .filter { $0.1 <= 8 }
+            .min { $0.1 < $1.1 }?
+            .0
     }
 
     private mutating func setFixedWidth(_ width: Int, for id: CGWindowID) {
