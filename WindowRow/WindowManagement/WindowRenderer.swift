@@ -4,6 +4,12 @@ import QuartzCore
 
 private let log = Logger(subsystem: "timwehrle.WindowRow", category: "WindowRenderer")
 
+/// Each AX handle is confined to its process batch. A scan drains active
+/// batches before replacing or reusing handles.
+private struct UncheckedAXElement: @unchecked Sendable {
+    let raw: AXUIElement
+}
+
 /// Owned by Desktop. Keep AX handles, estimated frames and per-process
 /// recovery together so scans and display frames share the same write policy.
 struct WindowRenderer {
@@ -121,23 +127,20 @@ struct WindowRenderer {
                 if !applySizes, transition?.id != id { frame.size = latest.size }
                 guard frame != latest else { continue }
 
-                // Each AX handle is confined to its process batch. A scan
-                // drains active batches before replacing or reusing handles.
-                let handle = OSAllocatedUnfairLock(uncheckedState: window)
+                let handle = UncheckedAXElement(raw: window)
                 scheduler.enqueue(FrameMove(id: id, pid: pid, frame: frame) { current, target in
-                    handle.withLockUnchecked { window in
-                        current.move(
-                            to: target, now: CACurrentMediaTime(),
-                            setSize: { size in
-                                // A relayout can take a full 30 Hz frame. Give size
-                                // writes extra time without slowing position-only moves.
-                                AXUIElementSetMessagingTimeout(window, 0.05)
-                                defer { AXUIElementSetMessagingTimeout(window, 0.03) }
-                                return window.setSize(size)
-                            },
-                            setPosition: window.setPosition
-                        )
-                    }
+                    let window = handle.raw
+                    return current.move(
+                        to: target, now: CACurrentMediaTime(),
+                        setSize: { size in
+                            // A relayout can take a full 30 Hz frame. Give size
+                            // writes extra time without slowing position-only moves.
+                            AXUIElementSetMessagingTimeout(window, 0.05)
+                            defer { AXUIElementSetMessagingTimeout(window, 0.03) }
+                            return window.setSize(size)
+                        },
+                        setPosition: window.setPosition
+                    )
                 })
                 continue
             }

@@ -1,4 +1,31 @@
+import AppKit
 import CoreGraphics
+
+extension NSScreen {
+    static func displayAreas(padding: Double, gap: Int) -> [CGDirectDisplayID: DisplayArea] {
+        // Convert AppKit's bottom-left coordinates to the window server's top-left origin.
+        let screens = NSScreen.screens
+        guard let top = screens.first?.frame.maxY else { return [:] }
+
+        var areas: [CGDirectDisplayID: DisplayArea] = [:]
+        for screen in screens {
+            guard let id = screen.displayID else { continue }
+
+            var area = screen.visibleFrame.insetBy(dx: padding, dy: padding)
+            area.origin.y = top - area.maxY
+            areas[id] = DisplayArea(bounds: CGDisplayBounds(id), viewport: area, gap: gap)
+        }
+        for id in areas.keys {
+            let neighbors = areas.compactMap { $0.key == id ? nil : $0.value.bounds }
+            areas[id]?.neighbors = neighbors
+        }
+        return areas
+    }
+
+    var displayID: CGDirectDisplayID? {
+        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+}
 
 struct DisplayArea: Equatable, Sendable {
     let bounds: CGRect

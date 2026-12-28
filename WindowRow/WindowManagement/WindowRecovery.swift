@@ -6,6 +6,8 @@ struct WindowRecovery {
 
     private var frameRetry: [pid_t: TimeInterval] = [:]
 
+    var hasPending: Bool { !retryAfter.isEmpty || !frameRetry.isEmpty }
+
     func canMove(_ pid: pid_t, now: TimeInterval) -> Bool {
         !isWaiting(pid) && now >= (frameRetry[pid] ?? now)
     }

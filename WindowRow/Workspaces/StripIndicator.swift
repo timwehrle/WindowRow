@@ -44,7 +44,7 @@ final class StripIndicator {
             if let icon = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.icon {
                 icons[id] = icon
             } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-                icons[id] = NSWorkspace.shared.icon(forFile: url.path)
+                icons[id] = NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
             } else {
                 resolved = false
             }
@@ -82,6 +82,7 @@ final class StripIndicator {
         }
         started = CACurrentMediaTime()
         let displayLink = screen.displayLink(target: self, selector: #selector(tick(_:)))
+        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         link = displayLink
         displayLink.add(to: .main, forMode: .common)
     }
@@ -135,7 +136,10 @@ final class StripIndicator {
     private func finish() {
         stopAnimation()
         row = destination
-        icons = icons.filter { row.positions[$0.key] != nil }
+
+        if icons.count > 32 {
+            icons = icons.filter { row.positions[$0.key] != nil }
+        }
         stack = image(for: row)
     }
 
@@ -143,6 +147,7 @@ final class StripIndicator {
         lastPresentation = nil
         space = nil
         destination = IconRow(apps: [], focused: 0)
+        icons.removeAll()
         finish()
     }
 

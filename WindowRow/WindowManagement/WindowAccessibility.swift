@@ -42,14 +42,19 @@ extension AXUIElement {
     func tileLocation(
         id: CGWindowID,
         bounds: [CGWindowID: CGRect],
-        screens: [CGDirectDisplayID: DisplayArea]
+        screens: [CGDirectDisplayID: DisplayArea],
+        skipStaticChecks: Bool = false
     ) throws(AXTimeout) -> (CGWindowID, CGDirectDisplayID)? {
         guard let frame = bounds[id],
-              try attribute(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
-              try attribute("AXFullScreen") as? Bool != true,
-              try writable(kAXPositionAttribute),
-              try writable(kAXSizeAttribute)
+              try attribute("AXFullScreen") as? Bool != true
         else { return nil }
+
+        if !skipStaticChecks {
+            guard try attribute(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
+                  try writable(kAXPositionAttribute),
+                  try writable(kAXSizeAttribute)
+            else { return nil }
+        }
 
         let overlaps = screens.mapValues { area in
             let overlap = frame.intersection(area.bounds)

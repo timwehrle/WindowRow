@@ -1,4 +1,5 @@
 #include <ApplicationServices/ApplicationServices.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 
 // AX has no public window ID attribute. Weak-link the lookup so setup can
@@ -49,12 +50,19 @@ static inline CFArrayRef _Nullable copySpacesForWindow(CGWindowID windowID) CF_R
 }
 
 // These SkyLight functions are absent from the public SDK. Resolve them
-// at runtime so older systems can use the standard window radius.
+// once at runtime so older systems can use the standard window radius.
 static inline double windowCornerRadius(CGWindowID windowID) {
-    CFTypeRef (*queryWindows)(CGSConnectionID, CFArrayRef, uint32_t) = dlsym(RTLD_DEFAULT, "SLSWindowQueryWindows");
-    CFTypeRef (*copyIterator)(CFTypeRef) = dlsym(RTLD_DEFAULT, "SLSWindowQueryResultCopyWindows");
-    bool (*advance)(CFTypeRef) = dlsym(RTLD_DEFAULT, "SLSWindowIteratorAdvance");
-    CFArrayRef (*getRadii)(CFTypeRef) = dlsym(RTLD_DEFAULT, "SLSWindowIteratorGetCornerRadii");
+    static CFTypeRef (*queryWindows)(CGSConnectionID, CFArrayRef, uint32_t);
+    static CFTypeRef (*copyIterator)(CFTypeRef);
+    static bool (*advance)(CFTypeRef);
+    static CFArrayRef (*getRadii)(CFTypeRef);
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        queryWindows = dlsym(RTLD_DEFAULT, "SLSWindowQueryWindows");
+        copyIterator = dlsym(RTLD_DEFAULT, "SLSWindowQueryResultCopyWindows");
+        advance = dlsym(RTLD_DEFAULT, "SLSWindowIteratorAdvance");
+        getRadii = dlsym(RTLD_DEFAULT, "SLSWindowIteratorGetCornerRadii");
+    });
     if (!CGSMainConnectionID || !queryWindows || !copyIterator || !advance || !getRadii) {
         return -1;
     }

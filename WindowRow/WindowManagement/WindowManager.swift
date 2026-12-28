@@ -17,39 +17,40 @@ final class WindowManager {
 
     let indicator = StripIndicator()
     private(set) var state = State.setup
-
-    private var polling: Task<Void, Never>?
-    private var windowCheck: Task<Void, Never>?
     private(set) var settings = Settings()
-    private let desktop = Desktop()
-    private let focusPanel = FocusPanel()
-    private var worker: (task: Task<Void, Never>, interruptible: Bool)?
-    private var pending = false
+    private(set) var scrollEnabled = false
+
+    @ObservationIgnored private var polling: Task<Void, Never>?
+    @ObservationIgnored private var windowCheck: Task<Void, Never>?
+    @ObservationIgnored private let desktop = Desktop()
+    @ObservationIgnored private let focusPanel = FocusPanel()
+    @ObservationIgnored private var lastRing: FocusRing?
+    @ObservationIgnored private var worker: (task: Task<Void, Never>, interruptible: Bool)?
+    @ObservationIgnored private var pending = false
 
     @ObservationIgnored private var displayLink: CADisplayLink?
     @ObservationIgnored private var frameTask: Task<Void, Never>?
-    private var navigation: Task<Void, Never>?
-    private var switchingSpace = false
-    private let focus = WindowFocus()
-    private let observer = FocusObserver()
-    private var activation: Task<Void, Never>?
-    private var focusRequests = FocusCoordinator()
-    private var scrolled: CGDirectDisplayID?
-    private var actions: [WindowAction] = []
-    private var scrollDisplay: CGDirectDisplayID?
+    @ObservationIgnored private var navigation: Task<Void, Never>?
+    @ObservationIgnored private var switchingSpace = false
+    @ObservationIgnored private let focus = WindowFocus()
+    @ObservationIgnored private let observer = FocusObserver()
+    @ObservationIgnored private var activation: Task<Void, Never>?
+    @ObservationIgnored private var focusRequests = FocusCoordinator()
+    @ObservationIgnored private var scrolled: CGDirectDisplayID?
+    @ObservationIgnored private var actions: [WindowAction] = []
+    @ObservationIgnored private var scrollDisplay: CGDirectDisplayID?
     @ObservationIgnored private var gesture = ScrollGesture()
     @ObservationIgnored private var direct: Set<CGDirectDisplayID> = []
     @ObservationIgnored private var lastScroll = 0.0
-    private var areas: [CGDirectDisplayID: DisplayArea] = [:]
+    @ObservationIgnored private var areas: [CGDirectDisplayID: DisplayArea] = [:]
     @ObservationIgnored private var deltas: [CGDirectDisplayID: Int] = [:]
 
-    private(set) var scrollEnabled = false
-    private var monitor: Any?
-    private var drag: Drag?
-    private var lastUpdate = 0.0
+    @ObservationIgnored private var monitor: Any?
+    @ObservationIgnored private var drag: Drag?
+    @ObservationIgnored private var lastUpdate = 0.0
 
-    private let trusted: () -> Bool
-    private let refresh: ((Double) -> Void)?
+    @ObservationIgnored private let trusted: () -> Bool
+    @ObservationIgnored private let refresh: ((Double) -> Void)?
 
     init(
         trusted: @escaping () -> Bool = AXIsProcessTrusted,
@@ -83,6 +84,7 @@ final class WindowManager {
         if refresh == nil {
             scrollEnabled = WindowInput.start(
                 shortcuts: settings.shortcuts,
+                scrollModifier: settings.scrollModifier,
                 onAction: { [weak self] action in
                     self?.perform(action) ?? false
                 },
@@ -104,13 +106,24 @@ final class WindowManager {
         startPolling()
     }
 
-    func applySettings(_ updated: Settings) throws {
-        guard updated != settings else { return }
+    func applySettings(_ updated: Settings, persist: Bool = true) throws {
+        let previous = settings
 
-        try updated.save()
-        let intervalChanged = updated.interval != settings.interval
+        if persist {
+            try updated.save()
+        }
+        guard updated != previous else { return }
 
-        if settings.freeScrolling != updated.freeScrolling {
+        let intervalChanged = updated.interval != previous.interval
+        let focusChanged = updated.focus != previous.focus
+        let inputChanged = updated.shortcuts != previous.shortcuts || updated.scrollModifier != previous.scrollModifier
+        let layoutChanged = updated.padding != previous.padding
+            || updated.gap != previous.gap
+            || updated.columnWidth != previous.columnWidth
+            || updated.preferredWidths != previous.preferredWidths
+            || updated.freeScrolling != previous.freeScrolling
+
+        if previous.freeScrolling != updated.freeScrolling {
             focusRequests = FocusCoordinator()
             gesture = ScrollGesture()
             scrolled = nil
@@ -119,16 +132,48 @@ final class WindowManager {
         }
         settings = updated
 
+        if state == .paused, inputChanged, refresh == nil {
+            configurePausedShortcutTap()
+            return
+        }
         guard state == .running else { return }
 
         if intervalChanged {
             startPolling()
         }
 
-        if refresh == nil {
-            WindowInput.updateShortcuts(updated.shortcuts)
+        if inputChanged, refresh == nil {
+            WindowInput.update(shortcuts: updated.shortcuts, scrollModifier: updated.scrollModifier)
         }
-        update()
+
+        if focusChanged, !layoutChanged {
+            focusPanel.apply(lastRing, settings: updated.focus)
+        }
+
+        if layoutChanged {
+            update()
+        }
+    }
+
+    private func configurePausedShortcutTap() {
+        guard let toggleShortcut = settings.shortcuts[.togglePause] else {
+            WindowInput.stop()
+            return
+        }
+
+        var pausedShortcuts = Settings.Shortcuts()
+        for action in ShortcutAction.allCases {
+            pausedShortcuts[action] = nil
+        }
+        pausedShortcuts[.togglePause] = toggleShortcut
+        _ = WindowInput.start(
+            shortcuts: pausedShortcuts,
+            scrollModifier: .none,
+            interceptScroll: false,
+            onAction: { [weak self] action in
+                self?.perform(action) ?? false
+            }
+        )
     }
 
     private func startPolling() {
@@ -173,6 +218,9 @@ final class WindowManager {
 
     @discardableResult
     private func perform(_ action: WindowAction, on display: CGDirectDisplayID? = nil) -> Bool {
+        if action == .togglePause {
+            return togglePause()
+        }
         guard state == .running, !switchingSpace, drag == nil, !areas.isEmpty,
               let fallback = NSScreen.main?.displayID ?? areas.keys.first
         else { return false }
@@ -199,36 +247,52 @@ final class WindowManager {
         direct.removeAll()
         navigation = Task { [weak self] in
             await scan?.value
-            guard let self, !Task.isCancelled else { return }
-
-            while !actions.isEmpty, !Task.isCancelled {
-                let next = actions.removeFirst()
-                let requestedDisplay = scrollDisplay
-                let selection = await desktop.perform(
-                    next,
-                    scrollDisplay: requestedDisplay,
-                    fallback: fallback,
-                    animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-                    settings: settings
-                )
-                guard !Task.isCancelled else { return }
-
-                if let selection {
-                    if selection.moving || displayLink != nil {
-                        focusPanel.clear()
-                        startFrames(on: selection.display)
-                    } else {
-                        focusPanel.apply(selection.ring, settings: settings.focus)
-                    }
-
-                    if let target = selection.target { requestFocus(target) }
-                    indicator.refresh(selection.presentation)
-                }
-            }
-            navigation = nil
-            settleNavigation()
+            await self?.drainActions(fallback: fallback)
         }
         return true
+    }
+
+    private func togglePause() -> Bool {
+        if state == .running {
+            pause()
+            return true
+        }
+
+        if state == .paused {
+            Task { await start() }
+            return true
+        }
+        return false
+    }
+
+    private func drainActions(fallback: CGDirectDisplayID) async {
+        while !actions.isEmpty, !Task.isCancelled {
+            let next = actions.removeFirst()
+            let selection = await desktop.perform(
+                next,
+                scrollDisplay: scrollDisplay,
+                fallback: fallback,
+                animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                settings: settings
+            )
+            guard !Task.isCancelled else { return }
+
+            if let selection {
+                if selection.moving || displayLink != nil {
+                    lastRing = nil
+                    focusPanel.clear()
+                    startFrames(on: selection.display)
+                } else {
+                    lastRing = selection.ring
+                    focusPanel.apply(selection.ring, settings: settings.focus)
+                }
+
+                if let target = selection.target { requestFocus(target) }
+                indicator.refresh(selection.presentation)
+            }
+        }
+        navigation = nil
+        settleNavigation()
     }
 }
 
@@ -316,6 +380,7 @@ extension WindowManager {
 
             displayLink?.invalidate()
             displayLink = nil
+            lastRing = frame.ring
             focusPanel.apply(frame.ring, settings: settings.focus)
 
             settleNavigation()
@@ -447,9 +512,11 @@ extension WindowManager {
         focusRequests.didScan()
 
         if let display = snapshot.motion {
+            lastRing = nil
             focusPanel.clear()
             startFrames(on: display)
         } else {
+            lastRing = snapshot.ring
             focusPanel.apply(snapshot.ring, settings: settings.focus)
         }
         indicator.refresh(snapshot.presentation, switching: switchingSpace)
@@ -459,13 +526,18 @@ extension WindowManager {
 
     private func scan(drag: Drag?, settled: CGDirectDisplayID?) async -> Desktop.Snapshot? {
         var previous: SpaceScan?
+        var observedPID: pid_t?
         let quickAttempts = 8
         var attempts = 0
         while !Task.isCancelled {
             guard let fallback = NSScreen.main?.displayID ?? areas.keys.min() else { return nil }
 
             let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            Task { [observer] in await observer.observe(pid) }
+
+            if pid != observedPID {
+                observedPID = pid
+                Task { [observer] in await observer.observe(pid) }
+            }
             let request = Desktop.ScanRequest(
                 screens: areas, frontmost: pid, fallback: fallback, switching: switchingSpace,
                 settings: settings, drag: drag, scrolled: settled,
@@ -550,9 +622,18 @@ extension WindowManager {
     }
 
     func pause() {
+        pause(keepToggleShortcut: true)
+    }
+
+    func shutdown() {
+        pause(keepToggleShortcut: false)
+    }
+
+    private func pause(keepToggleShortcut: Bool) {
         guard state == .running else { return }
 
         Task { [observer] in await observer.observe(nil) }
+        lastRing = nil
         focusPanel.clear()
         polling?.cancel()
         polling = nil
@@ -571,31 +652,9 @@ extension WindowManager {
         drag = nil
         indicator.clear()
         state = .paused
-    }
-}
 
-private extension NSScreen {
-    static func displayAreas(padding: Double, gap: Int) -> [CGDirectDisplayID: DisplayArea] {
-        // Convert AppKit's bottom-left coordinates to the window server's top-left origin.
-        let screens = NSScreen.screens
-        guard let top = screens.first?.frame.maxY else { return [:] }
-
-        var areas: [CGDirectDisplayID: DisplayArea] = [:]
-        for screen in screens {
-            guard let id = screen.displayID else { continue }
-
-            var area = screen.visibleFrame.insetBy(dx: padding, dy: padding)
-            area.origin.y = top - area.maxY
-            areas[id] = DisplayArea(bounds: CGDisplayBounds(id), viewport: area, gap: gap)
+        if keepToggleShortcut, refresh == nil {
+            configurePausedShortcutTap()
         }
-        for id in areas.keys {
-            let neighbors = areas.compactMap { $0.key == id ? nil : $0.value.bounds }
-            areas[id]?.neighbors = neighbors
-        }
-        return areas
-    }
-
-    var displayID: CGDirectDisplayID? {
-        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
     }
 }
