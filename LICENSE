@@ -1,0 +1,31 @@
+Copyright (c) 2026 Tim Wehrle. All rights reserved.
+
+Source code for Window Row is made publicly available for inspection and
+personal compilation under the following terms:
+
+1. Permitted Use
+   You may view the source code and compile it for your own personal,
+   non-commercial use on devices you own or control.
+
+2. Restrictions
+   Without prior written permission or a valid commercial license from the
+   copyright holder, you may not:
+   - Redistribute the source code or compiled binaries, whether modified or
+     unmodified (including via package managers, mirrors, or third-party
+     releases).
+   - Sell, sublicense, rent, or otherwise commercially exploit the software
+     or derivative works.
+   - Use the software for commercial purposes or distribute it within an
+     organization.
+
+3. Prebuilt Releases and Updates
+   Prebuilt, signed releases and updates are distributed exclusively by the
+   copyright holder under separate license terms.
+
+4. Disclaimer
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL
+   THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY
+   ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+   OTHER DEALINGS IN THE SOFTWARE.
