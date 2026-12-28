@@ -6,6 +6,7 @@ enum WindowAction: Equatable, Sendable {
     case focusEdge(Edge)
     case move(Int)
     case width([Direction])
+    case toggleFloating
     case toggleFullWidth
     case center
     case togglePause
@@ -129,6 +130,8 @@ enum WindowInput {
         }
 
         if recordingMonitor == nil, let action = action(for: event, lookup: lookup) {
+            if action == .toggleFloating, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
+
             return perform?(action) == true
         }
 

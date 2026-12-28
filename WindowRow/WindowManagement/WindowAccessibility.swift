@@ -51,6 +51,7 @@ extension AXUIElement {
 
         if !skipStaticChecks {
             guard try attribute(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
+                  try attribute(kAXModalAttribute) as? Bool != true,
                   try writable(kAXPositionAttribute),
                   try writable(kAXSizeAttribute)
             else { return nil }

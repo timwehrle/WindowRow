@@ -36,6 +36,12 @@ move_window_left = ""
 move_window_right = ""
 increase_width = "alt+period"
 decrease_width = "alt+comma"
+toggle_floating = "alt+f"
 toggle_full_width = ""
 center_window = ""
 toggle_pause = ""
+
+# Omit an app for automatic handling. Use its quoted bundle identifier.
+[applications]
+# "com.apple.FaceTime" = "float"
+# "com.apple.Terminal" = "tile"

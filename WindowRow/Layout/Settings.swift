@@ -59,6 +59,14 @@ struct Settings: Equatable, Sendable {
             set { bindings[.decreaseWidth] = newValue }
         }
 
+        var whilePaused: Shortcuts? {
+            guard let shortcut = self[.togglePause] else { return nil }
+
+            var result = self
+            result.bindings = [.togglePause: shortcut]
+            return result
+        }
+
         var hasDuplicates: Bool {
             Set(bindings.values).count != bindings.count
         }
@@ -76,7 +84,13 @@ struct Settings: Equatable, Sendable {
             bindings.first { $0.key != action && $0.value == shortcut }?.key
         }
 
-        mutating func preserveNavigationKeys(seen: Set<String>) {
+        mutating func preserveExistingKeys(seen: Set<String>) {
+            if !seen.contains("shortcuts.toggle_floating"), let shortcut = self[.toggleFloating],
+               conflictingAction(for: shortcut, excluding: .toggleFloating) != nil
+            {
+                self[.toggleFloating] = nil
+            }
+
             let navigation = [previousWindow, nextWindow]
 
             if !seen.contains("shortcuts.increase_width"), navigation.contains(increaseWidth) {
@@ -89,6 +103,12 @@ struct Settings: Equatable, Sendable {
         }
     }
 
+    enum ApplicationRule: String, Sendable {
+        case float
+        case tile
+    }
+
+    var applications: [String: ApplicationRule] = [:]
     var focus = Focus()
     var shortcuts = Shortcuts()
     var interval = 500
@@ -98,6 +118,19 @@ struct Settings: Equatable, Sendable {
     var preferredWidths = [33, 50, 66, 100]
     var freeScrolling = false
     var scrollModifier = ScrollModifier.option
+
+    func changesLayout(from previous: Settings) -> Bool {
+        padding != previous.padding
+            || applications != previous.applications
+            || gap != previous.gap
+            || columnWidth != previous.columnWidth
+            || preferredWidths != previous.preferredWidths
+            || freeScrolling != previous.freeScrolling
+    }
+
+    static func validBundleID(_ id: String) -> Bool {
+        !id.isEmpty && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || ".-_".contains($0)) }
+    }
 
     static func parseWidths(_ text: String) -> [Int]? {
         var widths: [Int] = []
@@ -138,6 +171,9 @@ struct Settings: Equatable, Sendable {
                 "\(action.rawValue) = \"\(shortcuts[action]?.configString ?? "")\""
             }
             .joined(separator: "\n")
+        let rules = applications.sorted { $0.key < $1.key }
+            .map { "\"\($0.key)\" = \"\($0.value.rawValue)\"" }
+            .joined(separator: "\n")
         return """
         poll_interval_ms = \(interval)
 
@@ -159,7 +195,7 @@ struct Settings: Equatable, Sendable {
 
         [shortcuts]
         \(shortcutLines)
-        """ + "\n"
+        """ + (rules.isEmpty ? "\n" : "\n\n[applications]\n\(rules)\n")
     }
 
     func save(to url: URL = Settings.fileURL) throws {
@@ -208,7 +244,7 @@ struct Settings: Equatable, Sendable {
                 continue
             }
 
-            if ["[layout]", "[focus]", "[shortcuts]"].contains(line), seen.insert(line).inserted {
+            if ["[layout]", "[focus]", "[shortcuts]", "[applications]"].contains(line), seen.insert(line).inserted {
                 section = String(line.dropFirst().dropLast()) + "."
                 continue
             }
@@ -221,14 +257,29 @@ struct Settings: Equatable, Sendable {
             let value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
             guard seen.insert(key).inserted else { throw error }
 
-            try result.set(key, value: value, error: error)
+            if key.hasPrefix("applications.") {
+                guard let id = unquote(key.dropFirst("applications.".count)), validBundleID(id),
+                      result.applications[id] == nil, let raw = unquote(value[...]),
+                      let rule = ApplicationRule(rawValue: raw) else { throw error }
+
+                result.applications[id] = rule
+            } else {
+                try result.set(key, value: value, error: error)
+            }
         }
-        result.shortcuts.preserveNavigationKeys(seen: seen)
+        result.shortcuts.preserveExistingKeys(seen: seen)
         guard !result.shortcuts.hasDuplicates else {
             throw InvalidSetting(errorDescription: "Each shortcut must be unique.")
         }
 
         return result
+    }
+
+    private static func unquote(_ text: Substring) -> String? {
+        guard text.count >= 2, let quote = text.first,
+              quote == "'" || quote == "\"", text.last == quote else { return nil }
+
+        return String(text.dropFirst().dropLast())
     }
 
     private mutating func set(_ key: String, value: String, error: InvalidSetting) throws {

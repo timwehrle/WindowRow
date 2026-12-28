@@ -25,6 +25,34 @@ struct WindowPlacement {
         self.frame = frame
     }
 
+    var prefersFloating: Bool {
+        guard let resize else { return false }
+
+        // Allow terminal cell rounding. A fixed height must survive two
+        // identical requests before we give up on filling the column.
+        if resize.retryAfter != nil, frame.size == resize.observed {
+            return abs(frame.height - resize.target.height) > max(32, resize.target.height * 0.05)
+        }
+
+        // Video windows can fill the height by deriving their width from it.
+        // Require two distinct sizes on the same ratio, never a single width cap.
+        let before = resize.observed
+        guard before.height > 0, abs(frame.height - before.height) > 32,
+              abs(frame.width - before.width) > 32,
+              abs(frame.height - resize.target.height) <= 2,
+              abs(frame.width - resize.target.width) > max(32, resize.target.width * 0.05)
+        else { return false }
+
+        let proportionalWidth = frame.height * before.width / before.height
+        return abs(frame.width - proportionalWidth) <= 2
+    }
+
+    var needsSizeCheck: Bool {
+        guard let resize else { return false }
+
+        return attemptedResize || (resize.retryAfter == nil && frame.height != resize.target.height)
+    }
+
     mutating func observe(_ actual: CGRect) {
         if actual.height != frame.height { limits.removeAll() }
         frame = actual

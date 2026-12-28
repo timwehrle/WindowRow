@@ -22,6 +22,7 @@ import Testing
     custom.shortcuts[.nextWindow] = Shortcut(configString: "cmd+alt+l")
     custom.shortcuts[.decreaseWidth] = nil
     custom.shortcuts[.moveWindowLeft] = Shortcut(configString: "ctrl+shift+left")
+    custom.shortcuts[.toggleFloating] = nil
     custom.shortcuts[.toggleFullWidth] = Shortcut(configString: "alt+f")
     custom.shortcuts[.togglePause] = Shortcut(configString: "ctrl+alt+p")
 
@@ -136,4 +137,23 @@ import Testing
     let left = try #require(defaults[.previousWindow])
     #expect(defaults.conflictingAction(for: left, excluding: .nextWindow) == .previousWindow)
     #expect(defaults.conflictingAction(for: left, excluding: .previousWindow) == nil)
+}
+
+@Test func `application rules persist and older shortcuts keep Option F`() throws {
+    let settings = try Settings.parse("""
+    [shortcuts]
+    toggle_full_width = "alt+f"
+    [applications]
+    "com.apple.FaceTime" = "float"
+    'com.apple.Terminal' = 'tile'
+    """)
+    #expect(settings.shortcuts[.toggleFloating] == nil)
+    #expect(settings.shortcuts[.toggleFullWidth] == Shortcut(configString: "alt+f"))
+    #expect(settings.applications == ["com.apple.FaceTime": .float, "com.apple.Terminal": .tile])
+    #expect(settings.changesLayout(from: Settings()))
+    #expect(try Settings.parse(settings.serialized()) == settings)
+
+    for entry in ["'' = 'float'", "'com.apple.FaceTime' = 'unknown'", "'a' = 'tile'\n\"a\" = 'float'"] {
+        #expect(throws: (any Error).self) { try Settings.parse("[applications]\n" + entry) }
+    }
 }

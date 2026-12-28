@@ -36,6 +36,7 @@
           "exclusions": [
             "App/AppDelegate.swift",
             "App/ManagerMenu.swift",
+            "App/Settings/ApplicationsSettingsView.swift",
             "App/Settings/FocusBorderControlsView.swift",
             "App/Settings/FocusRingPreview.swift",
             "App/Settings/FocusSettingsView.swift",

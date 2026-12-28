@@ -117,11 +117,7 @@ final class WindowManager {
         let intervalChanged = updated.interval != previous.interval
         let focusChanged = updated.focus != previous.focus
         let inputChanged = updated.shortcuts != previous.shortcuts || updated.scrollModifier != previous.scrollModifier
-        let layoutChanged = updated.padding != previous.padding
-            || updated.gap != previous.gap
-            || updated.columnWidth != previous.columnWidth
-            || updated.preferredWidths != previous.preferredWidths
-            || updated.freeScrolling != previous.freeScrolling
+        let layoutChanged = updated.changesLayout(from: previous)
 
         if previous.freeScrolling != updated.freeScrolling {
             focusRequests = FocusCoordinator()
@@ -156,16 +152,11 @@ final class WindowManager {
     }
 
     private func configurePausedShortcutTap() {
-        guard let toggleShortcut = settings.shortcuts[.togglePause] else {
+        guard let pausedShortcuts = settings.shortcuts.whilePaused else {
             WindowInput.stop()
             return
         }
 
-        var pausedShortcuts = Settings.Shortcuts()
-        for action in ShortcutAction.allCases {
-            pausedShortcuts[action] = nil
-        }
-        pausedShortcuts[.togglePause] = toggleShortcut
         _ = WindowInput.start(
             shortcuts: pausedShortcuts,
             scrollModifier: .none,
@@ -268,6 +259,14 @@ final class WindowManager {
     private func drainActions(fallback: CGDirectDisplayID) async {
         while !actions.isEmpty, !Task.isCancelled {
             let next = actions.removeFirst()
+
+            if next == .toggleFloating {
+                // Read the actual focused window, including windows outside the strip.
+                if let snapshot = await scan(drag: nil, settled: nil, toggleFloating: true), !Task.isCancelled {
+                    apply(snapshot, settled: nil)
+                }
+                continue
+            }
             let selection = await desktop.perform(
                 next,
                 scrollDisplay: scrollDisplay,
@@ -524,7 +523,9 @@ extension WindowManager {
         finishScroll(on: settled, target: snapshot.target)
     }
 
-    private func scan(drag: Drag?, settled: CGDirectDisplayID?) async -> Desktop.Snapshot? {
+    private func scan(
+        drag: Drag?, settled: CGDirectDisplayID?, toggleFloating: Bool = false
+    ) async -> Desktop.Snapshot? {
         var previous: SpaceScan?
         var observedPID: pid_t?
         let quickAttempts = 8
@@ -540,7 +541,7 @@ extension WindowManager {
             }
             let request = Desktop.ScanRequest(
                 screens: areas, frontmost: pid, fallback: fallback, switching: switchingSpace,
-                settings: settings, drag: drag, scrolled: settled,
+                settings: settings, drag: drag, scrolled: settled, toggleFloating: toggleFloating,
                 animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             )
             switch await desktop.tile(request, previous: previous) {

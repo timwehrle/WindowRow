@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     private enum SettingsTab: String, Hashable {
+        case applications
         case general
         case layout
         case focus
@@ -38,6 +39,10 @@ struct SettingsView: View {
                 .tabItem { Label("Focus Ring", systemImage: "viewfinder") }
                 .tag(SettingsTab.focus)
 
+            ApplicationsSettingsView(rules: $draft.applications)
+                .tabItem { Label("Applications", systemImage: "square.grid.2x2") }
+                .tag(SettingsTab.applications)
+
             ShortcutsSettingsView(shortcuts: $draft.shortcuts)
                 .tabItem { Label("Shortcuts", systemImage: "keyboard") }
                 .tag(SettingsTab.shortcuts)
@@ -57,6 +62,7 @@ struct SettingsView: View {
 
     private var tabHeight: CGFloat {
         switch selectedTab {
+        case .applications: 440
         case .focus: 470
         case .general: 390
         case .layout: 440

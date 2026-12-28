@@ -1,0 +1,110 @@
+import ApplicationServices
+import Testing
+
+private func desktopWindows() -> WindowInventory {
+    var visible = WindowInventory([])
+    visible.owners = [1: 11, 2: 12, 3: 12]
+    visible.existing = Set(visible.owners.keys)
+    return visible
+}
+
+@Test func `floating closes the gap and retiling restores the same window and width`() {
+    var floating = FloatingWindows()
+    var strip = Strip()
+    let visible = desktopWindows()
+    func arrange(toggle: CGWindowID? = nil) {
+        let groups = floating.tiledGroups(
+            [1: [1, 2, 3]], visible: visible, rules: [:], toggle: toggle, placements: [:]
+        )
+        strip.arrange(
+            groups[1] ?? [], focused: 2, viewport: 1000, settings: Settings(),
+            retainMissing: visible.existing.contains
+        )
+    }
+
+    arrange()
+    strip.cycleWidth(of: 2, increasing: true, settings: Settings())
+    let width = strip.requestedWidth(of: 2)
+    arrange(toggle: 2)
+    arrange()
+    #expect(strip.order == [1, 3])
+    #expect(strip.neighbor(of: 1, steps: 1) == 3)
+    #expect(strip.leftEdge(at: 1, scrollOffset: 0) == strip.width(of: 1) + Settings().gap)
+    arrange(toggle: 2)
+    #expect(strip.order == [1, 2, 3])
+    #expect(strip.focus == 2)
+    #expect(strip.width(of: 2) == width)
+}
+
+@Test func `manual overrides stay local and expire on rule changes closure or owner replacement`() {
+    var floating = FloatingWindows()
+    var visible = desktopWindows()
+    func tiled(_ rule: Settings.ApplicationRule?, toggle: CGWindowID? = nil) -> [CGWindowID] {
+        floating.tiledGroups(
+            [1: [1, 2, 3]], visible: visible, rules: rule.map { [12: $0] } ?? [:],
+            toggle: toggle, placements: [:]
+        )[1] ?? []
+    }
+    #expect(tiled(.float) == [1])
+    #expect(tiled(.float, toggle: 2) == [1, 2])
+    #expect(tiled(.tile) == [1, 2, 3])
+    #expect(tiled(.tile, toggle: 2) == [1, 3])
+    #expect(tiled(nil) == [1, 2, 3])
+    #expect(tiled(nil, toggle: 2) == [1, 3])
+    visible.owners[2] = 15
+    #expect(tiled(nil) == [1, 2, 3])
+    #expect(tiled(nil, toggle: 2) == [1, 3])
+    visible.owners[2] = nil
+    _ = tiled(nil)
+    visible.owners[2] = 15
+    #expect(tiled(nil) == [1, 3])
+    visible.existing.remove(2)
+    visible.owners[2] = nil
+    _ = tiled(nil)
+    visible.existing.insert(2)
+    visible.owners[2] = 15
+    #expect(tiled(nil) == [1, 2, 3])
+}
+
+@Test func `only repeated substantial height rejections float a window`() {
+    let target = CGRect(x: 0, y: 0, width: 800, height: 1200)
+    for height: CGFloat in [900, 1184, 1200] {
+        let actual = CGRect(x: 0, y: 0, width: 600, height: height)
+        var placement = WindowPlacement(frame: actual)
+        var floating = FloatingWindows()
+        func tiled(rule: Settings.ApplicationRule? = nil) -> Bool {
+            let groups = floating.tiledGroups(
+                [1: [1]], visible: desktopWindows(), rules: rule.map { [11: $0] } ?? [:],
+                toggle: nil, placements: [1: placement]
+            )
+            return groups[1] == [1]
+        }
+        for step in 1 ... 2 {
+            _ = placement.move(
+                to: target, now: Double(step), setSize: { _ in .success }, setPosition: { _ in .success }
+            )
+            #expect(placement.needsSizeCheck)
+            placement.observe(actual)
+            #expect(tiled() == (step == 1 || height >= 1184))
+        }
+        #expect(tiled(rule: .tile))
+    }
+}
+
+@Test func `a proportional resize is distinct from a maximum width or a delayed resize`() {
+    let target = CGRect(x: 0, y: 0, width: 960, height: 1206)
+    let accepted = CGRect(x: 0, y: 0, width: 804, height: 1206)
+    for width: CGFloat in [600, 700, 804] {
+        let start = CGRect(x: 0, y: 0, width: width, height: 900)
+        var placement = WindowPlacement(frame: start)
+        _ = placement.move(
+            to: target, now: 0, setSize: { _ in .success }, setPosition: { _ in .success }
+        )
+        placement.confirmResize { start }
+        #expect(!placement.prefersFloating)
+        placement.observe(accepted)
+        #expect(placement.prefersFloating == (width == 600))
+        placement.observe(target)
+        #expect(!placement.prefersFloating)
+    }
+}

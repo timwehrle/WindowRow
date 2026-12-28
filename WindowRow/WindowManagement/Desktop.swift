@@ -10,6 +10,7 @@ actor Desktop {
     var strips: [SpaceKey: Strip] = [:]
     var renderer = WindowRenderer()
     var eligibleWindows: [CGWindowID: pid_t] = [:]
+    private var floating = FloatingWindows()
     private var spaces = DisplaySpaces.empty
     private var existingWindows: Set<CGWindowID> = []
     private var lastMove: TimeInterval?
@@ -41,6 +42,10 @@ actor Desktop {
 
     private var focusedDisplay: CGDirectDisplayID? {
         focusedWindow.flatMap { id in groups.first { $0.value.contains(id) }?.key }
+    }
+
+    private func isTiled(_ id: CGWindowID) -> Bool {
+        groups.values.contains { $0.contains(id) }
     }
 
     private func settledFocusRing() -> FocusRing? {
@@ -127,7 +132,7 @@ actor Desktop {
             else { return nil }
 
             target = nil
-        case .togglePause:
+        case .toggleFloating, .togglePause:
             return nil
         }
         renderer.submitFrames()
@@ -310,6 +315,7 @@ extension Desktop {
         let settings: Settings
         let drag: Drag?
         let scrolled: CGDirectDisplayID?
+        let toggleFloating: Bool
         let animated: Bool
     }
 
@@ -350,7 +356,7 @@ extension Desktop {
         }
 
         // Reorder moves live, but leave native resizes to the app until mouse-up.
-        if moving == nil, drag?.held == true {
+        if let drag, drag.held, moving == nil || !isTiled(drag.id) {
             return nil
         }
         let resize = drag.flatMap { drag in
@@ -394,28 +400,33 @@ extension Desktop {
         previous: SpaceScan?,
         signature: IdleSignature
     ) -> Bool {
-        drag == nil && request.scrolled == nil && !request.switching && previous == nil
+        !request.toggleFloating && drag == nil && request.scrolled == nil && !request.switching && previous == nil
             && motionDisplay == nil && !renderer.recovery.hasPending && signature == lastIdleSignature
     }
 
     private func applyScan(_ scan: Scan, context: ScanApplyContext) -> Snapshot {
         let request = context.request
         let switchedDisplays = commit(scan, visible: context.visible, spaces: context.spaces, request: request)
-        let animateLayout = request.animated && !request.switching && context.moving == nil
+        let tiledDrag = context.drag.map { isTiled($0.id) } == true
+        let moving = tiledDrag ? context.moving : nil
+        let resize = tiledDrag ? context.resize : nil
+        let animateLayout = request.animated && !request.switching && moving == nil
         for display in request.screens.keys {
             layout(
                 display,
                 settings: request.settings,
                 focused: focusedWindow,
-                moving: context.moving,
-                resize: context.resize,
+                moving: moving,
+                resize: resize,
                 held: context.drag?.held == true,
                 animated: animateLayout && !switchedDisplays.contains(display)
             )
         }
         let target = settleFocus(on: request.scrolled, current: scan.focus.window())
         let activeDisplay = focusedDisplay ?? request.fallback
-        lastIdleSignature = context.drag == nil && motionDisplay == nil && !renderer.recovery.hasPending
+        let verifyingResize = groups.values.joined().contains { renderer.placements[$0]?.needsSizeCheck == true }
+        lastIdleSignature = !verifyingResize && context.drag == nil
+            && motionDisplay == nil && !renderer.recovery.hasPending
             ? context.idleSignature
             : nil
         return Snapshot(
@@ -463,10 +474,16 @@ extension Desktop {
         spaces = currentSpaces
         existingWindows = visible.existing
 
+        renderer.observe(scan.windows, visible: visible)
+        groups = floating.tiledGroups(
+            scan.groups, visible: visible, rules: visible.applicationRules(request.settings.applications),
+            toggle: request.toggleFloating ? scan.focus.window() : nil,
+            placements: renderer.placements
+        )
         let candidate = scan.focus.window(fallback: focusedWindow)
         let focused: CGWindowID? = candidate.flatMap { id in
             guard let frontmost = request.frontmost, visible.owners[id] == frontmost,
-                  scan.groups.values.contains(where: { $0.contains(id) }) else { return nil }
+                  isTiled(id) else { return nil }
 
             return id
         }
@@ -477,14 +494,12 @@ extension Desktop {
                 && !switchedDisplays.contains($0.key)
         }
         shifts = shifts.filter { slides[$0.key] != nil }
-        groups = scan.groups
         eligibleWindows = eligibleWindows.filter { visible.owners[$0.key] == $0.value }
         for id in scan.windows.keys {
             if let pid = visible.owners[id] {
                 eligibleWindows[id] = pid
             }
         }
-        renderer.observe(scan.windows, visible: visible)
         screens = request.screens
         transitions.removeAll()
         return switchedDisplays

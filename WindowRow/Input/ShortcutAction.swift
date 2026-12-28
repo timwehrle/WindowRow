@@ -10,6 +10,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Hashable, Sendable {
     case moveWindowRight = "move_window_right"
     case increaseWidth = "increase_width"
     case decreaseWidth = "decrease_width"
+    case toggleFloating = "toggle_floating"
     case toggleFullWidth = "toggle_full_width"
     case centerWindow = "center_window"
     case togglePause = "toggle_pause"
@@ -40,6 +41,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .moveWindowRight: "Move window right"
         case .nextWindow: "Next window"
         case .previousWindow: "Previous window"
+        case .toggleFloating: "Toggle floating"
         case .toggleFullWidth: "Toggle full width"
         case .togglePause: "Pause or resume"
         }
@@ -51,7 +53,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Hashable, Sendable {
             .navigation
         case .moveWindowLeft, .moveWindowRight:
             .reorder
-        case .centerWindow, .decreaseWidth, .increaseWidth, .toggleFullWidth:
+        case .centerWindow, .decreaseWidth, .increaseWidth, .toggleFloating, .toggleFullWidth:
             .width
         case .togglePause:
             .app
@@ -68,6 +70,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Hashable, Sendable {
             Shortcut(keyCode: kVK_ANSI_Period, modifiers: .maskAlternate)
         case .decreaseWidth:
             Shortcut(keyCode: kVK_ANSI_Comma, modifiers: .maskAlternate)
+        case .toggleFloating:
+            Shortcut(keyCode: kVK_ANSI_F, modifiers: .maskAlternate)
         default:
             nil
         }
@@ -84,6 +88,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .moveWindowRight: .move(1)
         case .nextWindow: .focus(1)
         case .previousWindow: .focus(-1)
+        case .toggleFloating: .toggleFloating
         case .toggleFullWidth: .toggleFullWidth
         case .togglePause: .togglePause
         }

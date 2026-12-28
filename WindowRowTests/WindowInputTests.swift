@@ -66,6 +66,7 @@ import Testing
     custom[.nextWindow] = nil
     custom[.decreaseWidth] = nil
     custom[.increaseWidth] = Shortcut(configString: "cmd+comma")
+    custom[.toggleFloating] = nil
     custom[.toggleFullWidth] = Shortcut(configString: "alt+f")
     custom[.togglePause] = Shortcut(configString: "ctrl+alt+p")
     event.flags = [.maskControl, .maskAlternate]
@@ -78,6 +79,7 @@ import Testing
     #expect(WindowInput.action(for: event, shortcuts: custom) == .increaseWidth)
     event.setIntegerValueField(.keyboardEventKeycode, value: 3)
     event.flags = .maskAlternate
+    #expect(WindowInput.action(for: event, shortcuts: defaults) == .toggleFloating)
     #expect(WindowInput.action(for: event, shortcuts: custom) == .toggleFullWidth)
     event.setIntegerValueField(.keyboardEventKeycode, value: 35)
     event.flags = [.maskControl, .maskAlternate]
