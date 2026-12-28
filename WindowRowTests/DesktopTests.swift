@@ -138,17 +138,34 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
     #expect(strip.order == [1, 2, 3])
 }
 
-@Test func `native resize follows the moving edge and can return to its starting width`() throws {
-    let drag = Drag(id: 7, initial: initial, started: 0)
+@Test func `native resize leaves neighbors alone until release and uses the final width`() {
+    var drag = Drag(id: 7, initial: initial, started: 0, didDrag: true)
+    var strip = Strip()
+    let settings = Settings(columnWidth: 800)
+    let ids: [CGWindowID] = [7, 8, 9]
+    strip.arrange(ids, focused: 7, viewport: 1612, settings: settings)
+
+    for width: CGFloat in [840, 950] {
+        let frame = CGRect(x: 0, y: 0, width: width, height: 600)
+        #expect(!drag.moved(to: frame, continuing: false))
+        #expect(drag.resize(to: frame) == nil)
+    }
+
+    drag.held = false
+    let final = CGRect(x: 0, y: 0, width: 900, height: 600)
+    strip.arrange(ids, focused: 7, viewport: 1612, settings: settings, resize: drag.resize(to: final))
+    #expect(ids.map(strip.width) == [900, 700, 800])
+}
+
+@Test func `native resize follows the released edge and ignores unchanged widths`() throws {
+    let drag = Drag(id: 7, initial: initial, started: 0, held: false, didDrag: true)
+    #expect(drag.resize(to: initial) == nil)
     #expect(drag.resize(to: initial.offsetBy(dx: 30, dy: 0)) == nil)
     #expect(drag.resize(to: initial.insetBy(dx: 0, dy: 20)) == nil)
 
     let left = try #require(drag.resize(to: CGRect(x: 100, y: 0, width: 700, height: 600)))
     #expect(left.edge == .left)
     #expect(left.width == 700)
-    let reset = try #require(drag.resize(to: initial, continuing: left.edge))
-    #expect(reset.edge == .left)
-    #expect(reset.width == 800)
     let right = try #require(drag.resize(to: CGRect(x: 0, y: 0, width: 900, height: 600)))
     #expect(right.edge == .right)
     #expect(right.width == 900)
@@ -157,8 +174,8 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
 @Test func `frame writes preserve app order and isolate timeouts`() {
     let calls = OSAllocatedUnfairLock(initialState: [pid_t: [Int]]())
     func move(_ id: CGWindowID, pid: pid_t, result: AXError) -> FrameMove {
-        FrameMove(id: id, pid: pid, point: CGPoint(x: Int(id), y: 0)) { point in
-            calls.withLock { $0[pid, default: []].append(Int(point.x)) }
+        FrameMove(id: id, pid: pid, placement: WindowPlacement(frame: initial)) { _ in
+            calls.withLock { $0[pid, default: []].append(Int(id)) }
             return result
         }
     }
@@ -172,7 +189,7 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
     ])
     let order = calls.withLock { $0 }
     #expect(order == [40: [1], 41: [2, 4, 5]])
-    #expect(results == [1: .cannotComplete, 2: .success, 4: .failure, 5: .success])
+    #expect(results.mapValues(\.error) == [1: .cannotComplete, 2: .success, 4: .failure, 5: .success])
 }
 
 @Test func `a missed animation frame retries on the settling scan before a full timeout`() {
@@ -232,4 +249,76 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
     #expect(strip.order == [1, 3])
     strip.arrange([2, 3, 1], focused: 1, viewport: 800, settings: Settings())
     #expect(strip.order == [1, 2, 3])
+}
+
+@Test func `growing to full width makes room before requesting the larger size`() {
+    var actual = CGRect(x: 65, y: 6, width: 2489, height: 1398)
+    var placement = WindowPlacement(frame: actual)
+    let full = CGRect(x: 6, y: 6, width: 2548, height: 1398)
+    _ = placement.move(
+        to: full, now: 0,
+        setSize: { size in
+            actual.size.width = min(size.width, 2560 - actual.minX)
+            return .success
+        },
+        setPosition: {
+            actual.origin = $0
+            return .success
+        }
+    )
+    #expect(actual == full)
+}
+
+@Test func `a delayed resize readback cannot block the next shortcut before a scan`() {
+    var placement = WindowPlacement(frame: initial)
+    var sizes: [CGSize] = []
+    for width: CGFloat in [1000, 1500, 500] {
+        let next = CGRect(x: 0, y: 0, width: width, height: 600)
+        _ = placement.move(
+            to: next, now: 0,
+            setSize: {
+                sizes.append($0)
+                return .success
+            },
+            setPosition: { _ in .success }
+        )
+        placement.confirmResize { initial }
+    }
+    #expect(sizes.map(\.width) == [1000, 1500, 500])
+}
+
+@Test func `rejection only suppresses repeats of the same size`() {
+    var placement = WindowPlacement(frame: initial)
+    var requests: [CGFloat] = []
+    for width: CGFloat in [880, 880, 700, 1100] {
+        let next = CGRect(x: 0, y: 0, width: width, height: 600)
+        _ = placement.move(
+            to: next, now: 0, setSize: { size in
+                requests.append(size.width)
+                return size.width == 880 ? .failure : .success
+            }, setPosition: { _ in .success }
+        )
+    }
+    #expect(requests == [880, 700, 1100])
+    #expect(placement.frame.width == 1100)
+}
+
+@Test func `a slow app does not block a second move in another app`() {
+    let secondMove = DispatchSemaphore(value: 0)
+    let results = FrameMove.perform([
+        FrameMove(id: 1, pid: 40, placement: WindowPlacement(frame: initial)) { placement in
+            placement.move(
+                to: target, now: 0,
+                setSize: { _ in secondMove.wait(timeout: .now() + 1) == .success ? .success : .cannotComplete },
+                setPosition: { _ in .success }
+            )
+        },
+        FrameMove(id: 2, pid: 41, placement: WindowPlacement(frame: initial)) { _ in .success },
+        FrameMove(id: 3, pid: 41, placement: WindowPlacement(frame: initial)) { _ in
+            secondMove.signal()
+            return .success
+        }
+    ])
+    #expect(results[1]?.error == .success)
+    #expect(results[1]?.placement.frame == target)
 }

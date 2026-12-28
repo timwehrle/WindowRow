@@ -2,32 +2,35 @@ import ApplicationServices
 import Dispatch
 import os
 
-/// One position update in a display frame. The desktop actor waits for all
-/// writes before committing their results or accepting the next frame.
+/// Each app processes its own windows in strip order. A slow resize must not
+/// delay the start of another app's moves in the same display frame.
 struct FrameMove: Sendable {
     let id: CGWindowID
     let pid: pid_t
-    let point: CGPoint
-    let write: @Sendable (CGPoint) -> AXError
+    let placement: WindowPlacement
+    let write: @Sendable (inout WindowPlacement) -> AXError
 
-    static func perform(_ moves: [FrameMove]) -> [CGWindowID: AXError] {
-        guard !moves.isEmpty else { return [:] }
+    struct Result: Sendable {
+        let placement: WindowPlacement
+        let error: AXError
+    }
 
-        var pending = moves
-        let results = OSAllocatedUnfairLock(initialState: [CGWindowID: AXError]())
-        while !pending.isEmpty, !Task.isCancelled {
-            // At most one request per process per round. Keep each app's
-            // windows in strip order and check cancellation between rounds.
-            var busy = Set<pid_t>()
-            let round = pending.filter { busy.insert($0.pid).inserted }
-            DispatchQueue.concurrentPerform(iterations: round.count) { index in
-                let move = round[index]
-                let result = move.write(move.point)
+    static func perform(_ moves: [FrameMove]) -> [CGWindowID: Result] {
+        guard !moves.isEmpty, !Task.isCancelled else { return [:] }
+
+        let batches = Array(Dictionary(grouping: moves, by: \.pid).values)
+        let results = OSAllocatedUnfairLock(initialState: [CGWindowID: Result]())
+        DispatchQueue.concurrentPerform(iterations: batches.count) { index in
+            for move in batches[index] {
+                guard !Task.isCancelled else { break }
+
+                var placement = move.placement
+                let error = move.write(&placement)
+                let result = Result(placement: placement, error: error)
                 results.withLock { $0[move.id] = result }
+
+                if error == .cannotComplete { break }
             }
-            let finished = results.withLock { $0 }
-            let stalled = Set(round.filter { finished[$0.id] == .cannotComplete }.map(\.pid))
-            pending.removeAll { finished[$0.id] != nil || stalled.contains($0.pid) }
         }
         return results.withLock { $0 }
     }

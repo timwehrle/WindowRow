@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// A display consumes the latest target at its own refresh rate. Reversals
@@ -76,5 +77,64 @@ struct Slide {
         let offset = progress * progress * (3 - 2 * progress) * distance
             + progress * remaining * remaining * initialSlope
         position = origin + Int(offset.rounded())
+    }
+}
+
+/// The strip already holds its final widths. Divider changes animate one edge,
+/// while a preset also shifts every column after the resized window.
+struct ResizeTransition {
+    let id: CGWindowID
+    private let anchorRight: Bool
+    private let presetIndex: Int?
+    private let targetWidth: Int
+    private var width: Slide
+
+    var moving: Bool { width.moving }
+
+    init?(resize: Strip.Resize, strip: Strip, now: TimeInterval, currentWidth: (CGWindowID) -> Int?) {
+        guard let neighbor = strip.neighbor(for: resize), let start = currentWidth(neighbor),
+              start != strip.width(of: neighbor) else { return nil }
+
+        id = neighbor
+        anchorRight = resize.edge == .right
+        presetIndex = nil
+        targetWidth = strip.width(of: neighbor)
+        width = Slide(at: start)
+        width.aim(at: targetWidth, now: now, animated: true)
+    }
+
+    init?(preset id: CGWindowID, strip: Strip, start: Int, now: TimeInterval, previous: Self? = nil) {
+        guard let index = strip.order.firstIndex(of: id), start != strip.width(of: id) else { return nil }
+
+        self.id = id
+        anchorRight = false
+        presetIndex = index
+        targetWidth = strip.width(of: id)
+
+        if let previous, previous.id == id, previous.presetIndex != nil, previous.width.position == start {
+            width = previous.width
+        } else {
+            width = Slide(at: start)
+        }
+        width.aim(at: targetWidth, now: now, animated: true)
+    }
+
+    mutating func advance(to time: TimeInterval, frameStart: TimeInterval, animated: Bool) {
+        if animated {
+            width.advance(to: time, frameStart: frameStart)
+        } else {
+            width = Slide(at: targetWidth)
+        }
+    }
+
+    func shift(at index: Int) -> Int {
+        guard let presetIndex, index > presetIndex else { return 0 }
+
+        return width.position - targetWidth
+    }
+
+    func frame(on screen: DisplayArea, offset: Int) -> CGRect {
+        let left = anchorRight ? offset + targetWidth - width.position : offset
+        return screen.frame(offset: left, width: width.position)
     }
 }

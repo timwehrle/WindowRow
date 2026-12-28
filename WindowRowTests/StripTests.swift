@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 
 private extension Strip {
@@ -278,4 +279,188 @@ private extension Strip {
     #expect(strip.neighbor(of: 2, steps: -5, wrapping: false) == 1)
     #expect(strip.neighbor(of: 1, steps: 1, wrapping: false) { $0 != 2 } == 3)
     #expect(strip.neighbor(of: 2, steps: 1, wrapping: false) { $0 == 1 } == nil)
+}
+
+@Test func `width presets wrap both ways and keep the focused column visible`() {
+    let settings = Settings()
+    var strip = Strip()
+    let ids: [UInt32] = [1, 2, 3]
+    strip.arrange(ids, focused: 2, viewport: 1012, settings: settings)
+    for (increase, expected) in [(true, 671), (true, 1012), (true, 329), (false, 1012), (false, 671), (false, 500)] {
+        strip.cycleWidth(of: 2, increasing: increase, settings: settings)
+        strip.arrange(ids, focused: 2, viewport: 1012, settings: settings)
+        #expect(ids.map(strip.width) == [500, expected, 500])
+        let left = strip.leftEdge(at: 1, scrollOffset: strip.scroll)
+        #expect(left >= 0 && left + expected <= 1012)
+    }
+}
+
+@Test func `custom steps start from manual widths and respect application limits`() {
+    var settings = Settings()
+    settings.preferredWidths = [25, 50, 75, 100]
+    var strip = Strip()
+    strip.arrange(
+        [1, 2],
+        focused: 1,
+        viewport: 1012,
+        settings: settings,
+        resize: .init(id: 1, edge: .right, width: 420)
+    )
+    var smaller = strip
+    smaller.cycleWidth(of: 1, increasing: false, settings: settings)
+    #expect(smaller.width(of: 1) == 244)
+    strip.cycleWidth(of: 1, increasing: true, settings: settings)
+    #expect(strip.width(of: 1) == 500)
+    strip.cycleWidth(of: 1, increasing: true, settings: settings)
+    #expect(strip.width(of: 1) == 756)
+    strip.arrange([1, 2], focused: 1, viewport: 1012, settings: settings, constrainedWidth: { id, requested in
+        id == 1 && requested == 756 ? 600 : nil
+    })
+    #expect(strip.requestedWidth(of: 1) == 756)
+    #expect(strip.width(of: 1) == 600)
+    #expect(strip.positions[2] == 612)
+    #expect(strip.width(of: 2) == 580)
+    strip.cycleWidth(of: 1, increasing: true, settings: settings)
+    #expect(strip.width(of: 1) == 1012)
+}
+
+@Test func `one late frame cannot shrink the full width preset or break wrapping`() {
+    let settings = Settings(gap: 6)
+    var strip = Strip()
+    let ids: [UInt32] = [1, 2]
+    strip.arrange(ids, focused: 2, viewport: 2548, settings: settings)
+    for _ in 0 ..< 2 {
+        strip.cycleWidth(of: 2, increasing: true, settings: settings)
+    }
+    var placement = WindowPlacement(frame: CGRect(x: 65, y: 0, width: 2489, height: 900))
+    let full = CGRect(x: 6, y: 0, width: 2548, height: 900)
+    _ = placement.move(to: full, now: 0, setSize: { _ in .success }, setPosition: { _ in .success })
+    placement.observe(CGRect(x: 6, y: 0, width: 2489, height: 900))
+    #expect(placement.constrainedWidth(for: 2548) == nil)
+    strip.arrange(ids, focused: 2, viewport: 2548, settings: settings)
+    #expect(strip.width(of: 2) == 2548)
+    #expect(strip.positions[2] == 0)
+    strip.cycleWidth(of: 2, increasing: true, settings: settings)
+    #expect(strip.width(of: 2) == 845)
+}
+
+@Test func `full width recovers after a delayed app response and follows display changes`() {
+    let settings = Settings(gap: 6)
+    var strip = Strip()
+    strip.arrange([1, 2], focused: 2, viewport: 2548, settings: settings)
+    for _ in 0 ..< 2 {
+        strip.cycleWidth(of: 2, increasing: true, settings: settings)
+    }
+    let delayed = CGRect(x: 65, y: 0, width: 2489, height: 900)
+    let full = CGRect(x: 6, y: 0, width: 2548, height: 900)
+    var placement = WindowPlacement(frame: delayed)
+    for (tick, response) in [delayed, delayed, full].enumerated() {
+        _ = placement.move(to: full, now: Double(tick), setSize: { _ in .success }, setPosition: { _ in .success })
+        placement.observe(response)
+        strip.arrange([1, 2], focused: 2, viewport: 2548, settings: settings, constrainedWidth: { _, requested in
+            placement.constrainedWidth(for: requested)
+        })
+        #expect(strip.requestedWidth(of: 2) == 2548)
+
+        if tick == 1 { #expect(strip.width(of: 2) == 2489) }
+    }
+    #expect(strip.width(of: 2) == 2548)
+    #expect(strip.positions[2] == 0)
+    strip.arrange([1, 2], focused: 2, viewport: 2000, settings: settings)
+    #expect(strip.width(of: 2) == 2000)
+    #expect(strip.positions[2] == 0)
+}
+
+@Test func `manual width is bounded on smaller screens and restored on return`() {
+    var strip = Strip()
+    let settings = Settings(columnWidth: 400)
+    strip.arrange(
+        [1],
+        focused: 1,
+        viewport: 1400,
+        settings: settings,
+        resize: .init(id: 1, edge: .right, width: 900)
+    )
+    strip.arrange([1], focused: 1, viewport: 700, settings: settings)
+    #expect(strip.width(of: 1) == 700)
+    strip.arrange([1], focused: 1, viewport: 1400, settings: settings)
+    #expect(strip.width(of: 1) == 900)
+}
+
+@Test func `thirds recompute after a gap change and cycling uses the updated list`() {
+    var strip = Strip()
+    var settings = Settings(gap: 6)
+    strip.arrange([1, 2], focused: 1, viewport: 1200, settings: settings)
+    strip.cycleWidth(of: 1, increasing: false, settings: settings)
+    strip.cycleWidth(of: 2, increasing: true, settings: settings)
+    settings.gap = 13
+    strip.arrange([1, 2], focused: 1, viewport: 1400, settings: settings)
+    #expect(strip.width(of: 1) == 458)
+    #expect(strip.positions[2] == 471)
+    #expect(strip.width(of: 2) == 929)
+    settings.preferredWidths = [25, 50, 75]
+    strip.cycleWidth(of: 2, increasing: true, settings: settings)
+    #expect(strip.width(of: 2) == 1046)
+}
+
+@Test func `automatic columns use the confirmed app width for spacing and the end of the strip`() {
+    let settings = Settings(gap: 6)
+    var strip = Strip()
+    let capped = CGRect(x: 0, y: 0, width: 740, height: 1398)
+    let target = CGRect(x: 0, y: 0, width: 1271, height: 1398)
+    var placement = WindowPlacement(frame: capped)
+    strip.arrange([1, 2, 3], focused: 3, viewport: 2548, settings: settings)
+    for tick in 0 ..< 2 {
+        _ = placement.move(to: target, now: Double(tick), setSize: { _ in .success }, setPosition: { _ in .success })
+        placement.observe(capped)
+    }
+    func arrange(_ ids: [UInt32]) {
+        strip.arrange(ids, focused: 3, viewport: 2548, settings: settings, constrainedWidth: { id, requested in
+            id == 3 ? placement.constrainedWidth(for: requested) : nil
+        })
+    }
+    arrange([1, 2, 3])
+    #expect(strip.width(of: 3) == 740)
+    #expect(strip.requestedWidth(of: 3) == 1271)
+    #expect(strip.positions[3] == 1808)
+    arrange([1, 2, 3, 4])
+    #expect(strip.positions[3] == 1808)
+    #expect(strip.positions[4] == 2554)
+    placement.observe(target)
+    arrange([1, 2, 3, 4])
+    #expect(strip.width(of: 3) == 1271)
+    #expect(strip.positions[3] == 1277)
+}
+
+@Test func `rapid focus reversal stops when the selected window is already visible`() {
+    var strip = Strip()
+    let ids: [UInt32] = [1, 2, 3, 4]
+    strip.arrange(ids, focused: 1, viewport: 1012, settings: Settings())
+    strip.select(4, from: 0)
+    #expect(strip.scroll == 1024)
+
+    // The animation has only drawn 200 points of the previous request.
+    strip.select(2, from: 200)
+    #expect(strip.focus == 2)
+    #expect(strip.scroll == 200)
+    strip.select(3, from: 200)
+    #expect(strip.scroll == 512)
+    strip.select(1, from: 300)
+    #expect(strip.scroll == 0)
+}
+
+@Test func `focus navigation preserves a capped column and reveals the next window`() {
+    var strip = Strip()
+    strip.arrange(
+        [1, 2, 3],
+        focused: 1,
+        viewport: 2548,
+        settings: Settings(gap: 6),
+        constrainedWidth: { id, _ in id == 2 ? 740 : nil }
+    )
+    strip.select(3, from: 0)
+    #expect(strip.positions == [1: -746, 2: 531, 3: 1277])
+    strip.select(2, from: 746)
+    #expect(strip.scroll == 746)
+    #expect(strip.width(of: 2) == 740)
 }

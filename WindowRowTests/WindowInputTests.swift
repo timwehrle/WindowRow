@@ -45,27 +45,27 @@ import Testing
     let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 123, keyDown: true))
     for flags: CGEventFlags in [[], .maskControl, .maskAlternate, [.maskCommand, .maskAlternate]] {
         event.flags = flags
-        #expect(WindowInput.steps(for: event, shortcuts: defaults) == nil)
+        #expect(WindowInput.action(for: event, shortcuts: defaults) == nil)
     }
     event.flags = [.maskControl, .maskAlternate, .maskSecondaryFn, .maskNumericPad]
-    #expect(WindowInput.steps(for: event, shortcuts: defaults) == -1)
+    #expect(WindowInput.action(for: event, shortcuts: defaults) == .focus(-1))
     event.setIntegerValueField(.keyboardEventKeycode, value: 124)
-    #expect(WindowInput.steps(for: event, shortcuts: defaults) == 1)
+    #expect(WindowInput.action(for: event, shortcuts: defaults) == .focus(1))
     event.type = .keyUp
-    #expect(WindowInput.steps(for: event, shortcuts: defaults) == nil)
+    #expect(WindowInput.action(for: event, shortcuts: defaults) == nil)
 
     event.type = .keyDown
     event.flags = [.maskControl, .maskAlternate, .maskShift]
-    #expect(WindowInput.steps(for: event, shortcuts: defaults) == nil)
+    #expect(WindowInput.action(for: event, shortcuts: defaults) == nil)
 
     var custom = Settings.Shortcuts()
     custom.previousWindow = Shortcut(configString: "cmd+shift+h")
     custom.nextWindow = nil
     event.flags = [.maskControl, .maskAlternate]
-    #expect(WindowInput.steps(for: event, shortcuts: custom) == nil)
+    #expect(WindowInput.action(for: event, shortcuts: custom) == nil)
     event.setIntegerValueField(.keyboardEventKeycode, value: 4)
     event.flags = [.maskCommand, .maskShift]
-    #expect(WindowInput.steps(for: event, shortcuts: custom) == -1)
+    #expect(WindowInput.action(for: event, shortcuts: custom) == .focus(-1))
 }
 
 @Test func `focus scrolling advances once per swipe and ignores momentum`() throws {
@@ -111,4 +111,27 @@ import Testing
     event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: -6)
     #expect(try gesture.focusStep(#require(ScrollGesture.Sample(event))) == 1)
     #expect(try gesture.focusStep(#require(ScrollGesture.Sample(event))) == 0)
+}
+
+@Test func `option period and comma resize and can be disabled or rebound`() throws {
+    var shortcuts = Settings.Shortcuts()
+    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 47, keyDown: true))
+    event.flags = .maskAlternate
+    #expect(WindowInput.action(for: event, shortcuts: shortcuts) == .increaseWidth)
+    event.setIntegerValueField(.keyboardEventKeycode, value: 43)
+    #expect(WindowInput.action(for: event, shortcuts: shortcuts) == .decreaseWidth)
+    shortcuts.decreaseWidth = nil
+    #expect(WindowInput.action(for: event, shortcuts: shortcuts) == nil)
+    shortcuts.increaseWidth = Shortcut(configString: "cmd+comma")
+    event.flags = .maskCommand
+    #expect(WindowInput.action(for: event, shortcuts: shortcuts) == .increaseWidth)
+}
+
+@Test func `queued widths preserve reversals and never cross a focus change`() {
+    var queue: [WindowAction] = []
+    let actions: [WindowAction] = [.increaseWidth, .decreaseWidth, .focus(1), .focus(1), .increaseWidth, .increaseWidth]
+    for action in actions {
+        action.enqueue(in: &queue)
+    }
+    #expect(queue == [.width([.increase, .decrease]), .focus(2), .width([.increase, .increase])])
 }

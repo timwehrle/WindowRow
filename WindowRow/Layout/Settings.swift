@@ -25,8 +25,24 @@ struct Settings: Equatable, Sendable {
         var previousWindow = Shortcut(keyCode: kVK_LeftArrow, modifiers: [.maskControl, .maskAlternate])
         var nextWindow = Shortcut(keyCode: kVK_RightArrow, modifiers: [.maskControl, .maskAlternate])
 
+        var increaseWidth = Shortcut(keyCode: kVK_ANSI_Period, modifiers: .maskAlternate)
+        var decreaseWidth = Shortcut(keyCode: kVK_ANSI_Comma, modifiers: .maskAlternate)
+
         var hasDuplicates: Bool {
-            previousWindow != nil && previousWindow == nextWindow
+            let keys = [previousWindow, nextWindow, increaseWidth, decreaseWidth].compactMap(\.self)
+            return keys.indices.contains { keys.prefix($0).contains(keys[$0]) }
+        }
+
+        mutating func preserveNavigationKeys(seen: Set<String>) {
+            let navigation = [previousWindow, nextWindow]
+
+            if !seen.contains("shortcuts.increase_width"), navigation.contains(increaseWidth) {
+                increaseWidth = nil
+            }
+
+            if !seen.contains("shortcuts.decrease_width"), navigation.contains(decreaseWidth) {
+                decreaseWidth = nil
+            }
         }
     }
 
@@ -36,7 +52,19 @@ struct Settings: Equatable, Sendable {
     var padding = 12
     var gap = 12
     var columnWidth: Int?
+    var preferredWidths = [33, 50, 66, 100]
     var freeScrolling = false
+
+    static func parseWidths(_ text: String) -> [Int]? {
+        var widths: [Int] = []
+        for part in text.split(separator: ",", omittingEmptySubsequences: false) {
+            guard let percent = Int(part.trimmingCharacters(in: .whitespaces)),
+                  (1 ... 100).contains(percent), !widths.contains(percent) else { return nil }
+
+            widths.append(percent)
+        }
+        return widths.sorted()
+    }
 
     static var fileURL: URL {
         let path = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
@@ -66,6 +94,7 @@ struct Settings: Equatable, Sendable {
 
         [layout]
         column_width = \(widthValue)
+        preferred_widths = \(preferredWidths)
         gap = \(gap)
         padding = \(padding)
         free_scrolling = \(freeScrolling)
@@ -81,6 +110,8 @@ struct Settings: Equatable, Sendable {
         [shortcuts]
         previous_window = "\(shortcuts.previousWindow?.configString ?? "")"
         next_window = "\(shortcuts.nextWindow?.configString ?? "")"
+        increase_width = "\(shortcuts.increaseWidth?.configString ?? "")"
+        decrease_width = "\(shortcuts.decreaseWidth?.configString ?? "")"
         """ + "\n"
     }
 
@@ -145,6 +176,7 @@ struct Settings: Equatable, Sendable {
 
             try result.set(key, value: value, error: error)
         }
+        result.shortcuts.preserveNavigationKeys(seen: seen)
         guard !result.shortcuts.hasDuplicates else {
             throw InvalidSetting(errorDescription: "Each shortcut must be unique.")
         }
@@ -154,6 +186,14 @@ struct Settings: Equatable, Sendable {
 
     private mutating func set(_ key: String, value: String, error: InvalidSetting) throws {
         if key == "layout.column_width", value == "\"50%\"" || value == "'50%'" {
+            return
+        }
+
+        if key == "layout.preferred_widths" {
+            guard value.first == "[", value.last == "]",
+                  let widths = Self.parseWidths(String(value.dropFirst().dropLast())) else { throw error }
+
+            preferredWidths = widths
             return
         }
 
@@ -265,6 +305,8 @@ private extension Settings.Shortcuts {
         switch key {
         case "previous_window": previousWindow = parsed
         case "next_window": nextWindow = parsed
+        case "increase_width": increaseWidth = parsed
+        case "decrease_width": decreaseWidth = parsed
         default: return false
         }
         return true

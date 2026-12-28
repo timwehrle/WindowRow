@@ -11,7 +11,7 @@ struct WindowPlacement {
     private struct ResizeAttempt {
         let target: CGSize
         let observed: CGSize
-        let retryAfter: TimeInterval
+        let retryAfter: TimeInterval?
     }
 
     init(frame: CGRect) {
@@ -27,12 +27,21 @@ struct WindowPlacement {
         }
     }
 
-    /// AX success can still mean the app clamped its size. Keep the retry
-    /// history intact until the next scan, even if the readback is delayed.
+    /// Reserve the accepted width only once repeated writes have entered backoff.
+    /// A late response or a different requested width invalidates the constraint.
+    func constrainedWidth(for requested: Int) -> Int? {
+        guard let resize, resize.retryAfter != nil, resize.target.width == CGFloat(requested),
+              resize.observed == frame.size, frame.width != resize.target.width else { return nil }
+
+        return Int(frame.width.rounded())
+    }
+
+    /// A successful write can be clamped or still in flight. Treat the readback
+    /// like a scan so a new shortcut can immediately request another size.
     mutating func confirmResize(readFrame: () -> CGRect?) {
         guard attemptedResize, frame.size == resize?.target, let actual = readFrame() else { return }
 
-        frame = actual
+        observe(actual)
     }
 
     mutating func recordPosition(_ point: CGPoint) {
@@ -47,7 +56,16 @@ struct WindowPlacement {
     ) -> AXError {
         var result = AXError.success
 
-        if frame.size != target.size, !attemptedResize {
+        // Some apps limit the new width to the space right of their current origin.
+        if target.width > frame.width, target.minX < frame.minX {
+            let position = setPosition(target.origin)
+            guard position == .success else { return position }
+
+            recordPosition(target.origin)
+        }
+
+        // Animation frames can request a new width before the next scan.
+        if frame.size != target.size, !attemptedResize || target.size != resize?.target {
             let repeated = resize?.target == target.size && resize?.observed == frame.size
 
             // Apps can report success but clamp the size. After two identical
@@ -55,7 +73,7 @@ struct WindowPlacement {
             if !repeated || now >= (resize?.retryAfter ?? 0) {
                 attemptedResize = true
                 resize = ResizeAttempt(
-                    target: target.size, observed: frame.size, retryAfter: repeated ? now + 10 : now
+                    target: target.size, observed: frame.size, retryAfter: repeated ? now + 10 : nil
                 )
                 result = setSize(target.size)
 

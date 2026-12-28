@@ -182,6 +182,7 @@ struct SettingsView: View {
                     }
                 }
             }
+            PreferredWidthsField(widths: $draft.preferredWidths)
             Stepper(value: $draft.gap, in: 0 ... 1024, step: 2) {
                 HStack {
                     Text("Gap")
@@ -272,6 +273,8 @@ struct SettingsView: View {
         Section("Shortcuts") {
             shortcutRow("Previous window", \.previousWindow)
             shortcutRow("Next window", \.nextWindow)
+            shortcutRow("Increase width", \.increaseWidth)
+            shortcutRow("Decrease width", \.decreaseWidth)
             Text("Include Control, Option or Command.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -339,5 +342,39 @@ struct SettingsView: View {
 
         WindowInput.stopRecording()
         recording = nil
+    }
+}
+
+private struct PreferredWidthsField: View {
+    @Binding var widths: [Int]
+    @State private var text = ""
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            TextField("Preferred widths (%)", text: $text)
+                .focused($editing)
+                .onSubmit { save() }
+                .onChange(of: editing) {
+                    if !editing { save() }
+                }
+                .onChange(of: widths, initial: true) {
+                    text = widths.map(String.init).joined(separator: ", ")
+                }
+                .onDisappear { save() }
+
+            if Settings.parseWidths(text) == nil {
+                Text("Enter unique percentages from 1 to 100, separated by commas.")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func save() {
+        guard let parsed = Settings.parseWidths(text) else { return }
+
+        widths = parsed
+        text = parsed.map(String.init).joined(separator: ", ")
     }
 }

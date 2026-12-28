@@ -5,6 +5,9 @@ poll_interval_ms = 500
 # For a fixed width, use an integer in points, e.g. column_width = 700.
 [layout]
 column_width = "50%"
+# Option-period and Option-comma cycle the focused window through these percentages.
+# 33 and 66 use exact thirds. 100 fills the padded screen.
+preferred_widths = [33, 50, 66, 100]
 gap = 6
 padding = 6
 
@@ -25,3 +28,5 @@ duration = 120
 [shortcuts]
 previous_window = "ctrl+alt+left"
 next_window = "ctrl+alt+right"
+increase_width = "alt+period"
+decrease_width = "alt+comma"

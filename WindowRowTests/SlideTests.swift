@@ -139,3 +139,84 @@ import Testing
     #expect(slide.position == 800)
     #expect(!slide.moving)
 }
+
+@Test func `release animates only the shared edge and reaches the exact neighbor frame`() throws {
+    let area = CGRect(x: 0, y: 0, width: 1012, height: 600)
+    let screen = DisplayArea(bounds: area, viewport: area)
+    for edge in [Strip.Resize.Edge.left, .right] {
+        let right = edge == .right
+        let resize = Strip.Resize(id: right ? 1 : 2, edge: edge, width: right ? 600 : 400)
+        var strip = Strip()
+        strip.arrange([1, 2], focused: resize.id, viewport: 1012, settings: Settings(), resize: resize)
+        var transition = try #require(ResizeTransition(
+            resize: resize,
+            strip: strip,
+            now: 0,
+            currentWidth: { _ in 500 }
+        ))
+        #expect(transition.id == (right ? 2 : 1))
+        let offset = strip.leftEdge(at: right ? 1 : 0, scrollOffset: strip.scroll)
+        let target = screen.frame(offset: offset, width: strip.width(of: transition.id))
+        var placement = WindowPlacement(frame: transition.frame(on: screen, offset: offset))
+        #expect(placement.frame.width == 500)
+        for tick in 1 ... 8 {
+            let time = Double(tick) / 60
+            transition.advance(to: time, frameStart: time - 1.0 / 60, animated: true)
+            let frame = transition.frame(on: screen, offset: offset)
+            _ = placement.move(to: frame, now: time, setSize: { _ in .success }, setPosition: { _ in .success })
+            #expect(placement.frame == frame)
+            #expect(right ? frame.maxX == target.maxX : frame.minX == target.minX)
+
+            if tick == 3 {
+                #expect(abs(frame.width - 500) > 0 && abs(frame.width - 500) < 100)
+                var reduced = transition
+                reduced.advance(to: time, frameStart: time, animated: false)
+                #expect(reduced.frame(on: screen, offset: offset) == target)
+            }
+        }
+        #expect(!transition.moving)
+        #expect(placement.frame == target)
+    }
+}
+
+@Test func `preset animation shifts following columns without changing the gap`() throws {
+    let screen = DisplayArea(
+        bounds: CGRect(x: 0, y: 0, width: 1600, height: 600),
+        viewport: CGRect(x: 0, y: 0, width: 1600, height: 600)
+    )
+    var strip = Strip()
+    let settings = Settings(columnWidth: 400)
+    strip.arrange([1, 2, 3], focused: 2, viewport: 1600, settings: settings)
+    strip.cycleWidth(of: 2, increasing: true, settings: settings)
+    strip.arrange([1, 2, 3], focused: 2, viewport: 1600, settings: settings)
+    var transition = try #require(ResizeTransition(preset: 2, strip: strip, start: 400, now: 0))
+    transition.advance(to: 0.05, frameStart: 0, animated: true)
+    let frame = transition.frame(on: screen, offset: strip.leftEdge(at: 1, scrollOffset: 0))
+    #expect(frame.width > 400 && frame.width < CGFloat(strip.width(of: 2)))
+    #expect(transition.shift(at: 0) == 0)
+    #expect(transition.shift(at: 1) == 0)
+    #expect(strip.leftEdge(at: 2, scrollOffset: 0) + transition.shift(at: 2) == Int(frame.maxX) + settings.gap)
+}
+
+@Test func `repeated presets continue from the drawn frame with momentum`() throws {
+    let area = CGRect(x: 0, y: 0, width: 1600, height: 900)
+    let screen = DisplayArea(bounds: area, viewport: area)
+    var strip = Strip()
+    let settings = Settings()
+    strip.arrange([1], focused: 1, viewport: 1600, settings: settings)
+    let initialWidth = strip.width(of: 1)
+    strip.cycleWidth(of: 1, increasing: true, settings: settings)
+    var first = try #require(ResizeTransition(preset: 1, strip: strip, start: initialWidth, now: 0))
+    first.advance(to: 0.08, frameStart: 0, animated: true)
+    let drawn = first.frame(on: screen, offset: 0)
+    strip.cycleWidth(of: 1, increasing: true, settings: settings)
+    var next = try #require(ResizeTransition(
+        preset: 1, strip: strip, start: Int(drawn.width), now: 0.08, previous: first
+    ))
+    #expect(next.frame(on: screen, offset: 0) == drawn)
+    first.advance(to: 0.09, frameStart: 0.08, animated: true)
+    next.advance(to: 0.09, frameStart: 0.08, animated: true)
+    #expect(next.frame(on: screen, offset: 0).width >= first.frame(on: screen, offset: 0).width)
+    next.advance(to: 0.3, frameStart: 0.09, animated: true)
+    #expect(next.frame(on: screen, offset: 0) == area)
+}

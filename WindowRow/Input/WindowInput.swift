@@ -1,6 +1,31 @@
 import AppKit
 import CoreGraphics
 
+enum WindowAction: Equatable, Sendable {
+    case focus(Int)
+    case width([Direction])
+
+    enum Direction: Sendable { case increase, decrease }
+
+    static let increaseWidth = WindowAction.width([.increase])
+    static let decreaseWidth = WindowAction.width([.decrease])
+
+    func enqueue(in actions: inout [WindowAction]) {
+        switch (actions.last, self) {
+        case let (.focus(previous), .focus(delta)):
+            actions.removeLast()
+
+            if previous + delta != 0 { actions.append(.focus(previous + delta)) }
+        case let (.width(previous), .width(steps)):
+            // From a manual width, increasing then decreasing can land on
+            // a different preset. Preserve order while batching the layout.
+            actions[actions.count - 1] = .width(previous + steps)
+        default:
+            actions.append(self)
+        }
+    }
+}
+
 /// Use a single session tap so a strip gesture doesn't also scroll the app underneath.
 @MainActor
 enum WindowInput {
@@ -24,18 +49,22 @@ enum WindowInput {
     private static var tap: CFMachPort?
     private static var shortcuts = Settings.Shortcuts()
     private static var handler: ((CGPoint, ScrollGesture.Sample) -> Bool)?
-    private static var cycle: ((Int) -> Bool)?
+    private static var perform: ((WindowAction) -> Bool)?
 
-    nonisolated static func steps(for event: CGEvent, shortcuts: Settings.Shortcuts) -> Int? {
+    nonisolated static func action(for event: CGEvent, shortcuts: Settings.Shortcuts) -> WindowAction? {
         guard event.type == .keyDown,
               let shortcut = Shortcut(
                   keyCode: Int(event.getIntegerValueField(.keyboardEventKeycode)), modifiers: event.flags
               )
         else { return nil }
 
-        if shortcut == shortcuts.previousWindow { return -1 }
+        if shortcut == shortcuts.previousWindow { return .focus(-1) }
 
-        if shortcut == shortcuts.nextWindow { return 1 }
+        if shortcut == shortcuts.nextWindow { return .focus(1) }
+
+        if shortcut == shortcuts.increaseWidth { return .increaseWidth }
+
+        if shortcut == shortcuts.decreaseWidth { return .decreaseWidth }
 
         return nil
     }
@@ -46,7 +75,7 @@ enum WindowInput {
 
     static func start(
         shortcuts: Settings.Shortcuts,
-        onCycle: @escaping (Int) -> Bool,
+        onAction: @escaping (WindowAction) -> Bool,
         onScroll: @escaping (CGPoint, ScrollGesture.Sample) -> Bool
     ) -> Bool {
         stop()
@@ -72,7 +101,7 @@ enum WindowInput {
 
         tap = port
         self.shortcuts = shortcuts
-        cycle = onCycle
+        perform = onAction
         handler = onScroll
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
@@ -85,8 +114,8 @@ enum WindowInput {
             CGEvent.tapEnable(tap: tap, enable: true)
         }
 
-        if recordingMonitor == nil, let steps = steps(for: event, shortcuts: shortcuts) {
-            return cycle?(steps) == true
+        if recordingMonitor == nil, let action = action(for: event, shortcuts: shortcuts) {
+            return perform?(action) == true
         }
 
         guard let sample = ScrollGesture.Sample(event) else { return false }
@@ -99,7 +128,7 @@ enum WindowInput {
             CFMachPortInvalidate(tap)
         }
         tap = nil
-        cycle = nil
+        perform = nil
         handler = nil
     }
 }

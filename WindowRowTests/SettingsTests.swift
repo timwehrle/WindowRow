@@ -85,3 +85,29 @@ import Testing
         try Settings.parse("[layout]\nfree_scrolling = 1")
     }
 }
+
+@Test func `width presets and shortcuts round trip and reject invalid lists`() throws {
+    let settings = try Settings.parse("""
+    [layout]
+    preferred_widths = [100, 25, 50]
+    [shortcuts]
+    increase_width = "cmd+shift+period"
+    decrease_width = ""
+    """)
+    #expect(settings.preferredWidths == [25, 50, 100])
+    #expect(settings.shortcuts.decreaseWidth == nil)
+    #expect(settings.shortcuts.increaseWidth == Shortcut(configString: "cmd+shift+period"))
+    #expect(try Settings.parse(settings.serialized()) == settings)
+    for value in ["[]", "[0]", "[101]", "[33, 33]", "[25,,50]", "[50.5]", "50"] {
+        #expect(throws: (any Error).self) { try Settings.parse("layout.preferred_widths = " + value) }
+    }
+}
+
+@Test func `existing navigation bindings win over new defaults but explicit conflicts fail`() throws {
+    let settings = try Settings.parse("shortcuts.next_window = 'alt+period'")
+    #expect(settings.shortcuts.increaseWidth == nil)
+    #expect(settings.shortcuts.nextWindow == Shortcut(configString: "alt+period"))
+    #expect(throws: (any Error).self) {
+        try Settings.parse("shortcuts.increase_width = 'alt+comma'")
+    }
+}

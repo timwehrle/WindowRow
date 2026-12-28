@@ -11,6 +11,30 @@ struct Strip {
     private var defaultStep = 0
     private var defaultWidth = 0
     private var widths: [CGWindowID: Int] = [:]
+
+    private enum Width {
+        case fixed(Int)
+        case preset(Int)
+
+        func points(viewport: Int, gap: Int) -> Int {
+            switch self {
+            case let .fixed(points): return min(viewport, points)
+            case let .preset(percent):
+                // Include one trailing gap so complementary fractions tile exactly.
+                let span = viewport + gap
+                let points = switch percent {
+                case 33: span / 3
+                case 66: span - span / 3
+                default: span * percent / 100
+                }
+                return max(64, points - gap)
+            }
+        }
+    }
+
+    private var preferences: [CGWindowID: Width] = [:]
+    private var viewport = 0
+    private var gap = 0
     private var offsets: [Int] = []
     private var end = 0
 
@@ -81,6 +105,25 @@ struct Strip {
         widths[id] ?? defaultWidth
     }
 
+    func requestedWidth(of id: CGWindowID) -> Int {
+        preferences[id]?.points(viewport: viewport, gap: gap) ?? defaultWidth
+    }
+
+    mutating func cycleWidth(of id: CGWindowID, increasing: Bool, settings: Settings) {
+        guard order.contains(id) else { return }
+
+        let choices = settings.preferredWidths.map(Width.preset)
+        let current = requestedWidth(of: id)
+        let next = increasing
+            ? choices.first { $0.points(viewport: viewport, gap: gap) > current } ?? choices.first
+            : choices.last { $0.points(viewport: viewport, gap: gap) < current } ?? choices.last
+        guard let next else { return }
+
+        preferences[id] = next
+        widths[id] = requestedWidth(of: id)
+        manualScroll = false
+    }
+
     func leftEdge(at index: Int, scrollOffset: Int) -> Int {
         offsets[index] - scrollOffset
     }
@@ -93,6 +136,7 @@ struct Strip {
         settings: Settings,
         drag: (id: CGWindowID, center: Int)? = nil,
         resize: Resize? = nil,
+        constrainedWidth: (CGWindowID, Int) -> Int? = { _, _ in nil },
         retainMissing: (CGWindowID) -> Bool = { _ in false }
     ) -> Strip {
         // WindowServer reports front-to-back order, which changes whenever focus moves.
@@ -104,17 +148,9 @@ struct Strip {
         }
         order = slots.filter(live.contains)
 
-        let column = settings.columnWidth ?? max(64, (viewport - settings.gap) / 2)
-        let step = column + settings.gap
-
-        if defaultStep > 0, step != defaultStep || defaultWidth != min(viewport, column) {
-            let anchor = offsets.indices.min { abs(offsets[$0] - scroll) < abs(offsets[$1] - scroll) }
-            scroll = (anchor ?? 0) * step
-            widths.removeAll()
-        }
-        defaultWidth = min(viewport, column)
-        defaultStep = step
-        widths = widths.filter { known.contains($0.key) }
+        let anchor = resolveWidths(
+            known: known, viewport: viewport, settings: settings, constrainedWidth: constrainedWidth
+        )
 
         if let resize {
             adjustWidths(resize, viewport: viewport)
@@ -146,40 +182,87 @@ struct Strip {
         }
 
         updateOffsets(gap: settings.gap)
-        let left = order.firstIndex { $0 == focus }.map { offsets[$0] } ?? 0
-        let room = viewport - (focus.map(width) ?? defaultWidth)
+
+        if let anchor, offsets.indices.contains(anchor) { scroll = offsets[anchor] }
         end = max(0, (offsets.last ?? 0) + (order.last.map(width) ?? 0) - viewport)
         // Polling reports the same focus during a gesture. Reveal only on a real focus change.
         if focus != previousFocus || drag != nil || end == 0 {
             manualScroll = false
         }
 
-        if manualScroll {
-            scroll = min(end, scroll)
-        } else {
-            scroll = min(end, left, max(scroll, left - room))
-        }
+        scroll = min(end, scroll)
 
+        if !manualScroll, let focus {
+            select(focus, from: scroll)
+        }
         return self
     }
 
-    private mutating func adjustWidths(_ resize: Resize, viewport: Int) {
-        guard let index = order.firstIndex(of: resize.id) else { return }
+    /// Retarget from the last drawn offset, even if a previous focus slide
+    /// was heading further down the strip. Column geometry stays unchanged.
+    mutating func select(_ id: CGWindowID, from position: Int) {
+        guard let index = order.firstIndex(of: id) else { return }
+
+        focus = id
+        manualScroll = false
+        let left = offsets[index]
+        let room = viewport - width(of: id)
+        scroll = min(end, left, max(0, position, left - room))
+    }
+
+    func neighbor(for resize: Resize) -> CGWindowID? {
+        guard let index = order.firstIndex(of: resize.id) else { return nil }
 
         let adjacent = index + (resize.edge == .left ? -1 : 1)
+        return order.indices.contains(adjacent) ? order[adjacent] : nil
+    }
+
+    private mutating func resolveWidths(
+        known: Set<CGWindowID>, viewport: Int, settings: Settings,
+        constrainedWidth: (CGWindowID, Int) -> Int?
+    ) -> Int? {
+        let column = settings.columnWidth ?? max(64, (viewport - settings.gap) / 2)
+        let step = column + settings.gap
+        let changed = step != defaultStep || self.viewport != viewport || gap != settings.gap
+        let anchor = changed ? offsets.indices.min { abs(offsets[$0] - scroll) < abs(offsets[$1] - scroll) } : nil
+        self.viewport = viewport
+        gap = settings.gap
+        defaultWidth = min(viewport, column)
+        defaultStep = step
+        preferences = preferences.filter { known.contains($0.key) }
+        widths.removeAll(keepingCapacity: true)
+        for id in order {
+            let requested = requestedWidth(of: id)
+
+            if let accepted = constrainedWidth(id, requested) {
+                widths[id] = accepted
+            } else if preferences[id] != nil {
+                widths[id] = requested
+            }
+        }
+        return anchor
+    }
+
+    private mutating func setFixedWidth(_ width: Int, for id: CGWindowID) {
+        preferences[id] = .fixed(width)
+        widths[id] = width
+    }
+
+    private mutating func adjustWidths(_ resize: Resize, viewport: Int) {
+        guard order.contains(resize.id) else { return }
+
         let requested = min(viewport, max(64, resize.width))
-        guard order.indices.contains(adjacent) else {
-            widths[resize.id] = requested
+        guard let neighbor = neighbor(for: resize) else {
+            setFixedWidth(requested, for: resize.id)
             return
         }
 
         // Use the absolute width from the native drag. Repeated polls of the
         // same mouse position must not apply the divider movement twice.
-        let neighbor = order[adjacent]
         let total = width(of: resize.id) + width(of: neighbor)
         let adjusted = max(total - viewport, min(requested, total - 64))
-        widths[resize.id] = adjusted
-        widths[neighbor] = total - adjusted
+        setFixedWidth(adjusted, for: resize.id)
+        setFixedWidth(total - adjusted, for: neighbor)
     }
 
     private mutating func updateOffsets(gap: Int) {
