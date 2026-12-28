@@ -171,16 +171,16 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
     #expect(right.width == 900)
 }
 
-@Test func `frame writes preserve app order and isolate timeouts`() {
+@Test func `frame writes preserve app order and isolate timeouts`() async throws {
     let calls = OSAllocatedUnfairLock(initialState: [pid_t: [Int]]())
     func move(_ id: CGWindowID, pid: pid_t, result: AXError) -> FrameMove {
-        FrameMove(id: id, pid: pid, placement: WindowPlacement(frame: initial)) { _ in
+        FrameMove(id: id, pid: pid, frame: target) { _, _ in
             calls.withLock { $0[pid, default: []].append(Int(id)) }
             return result
         }
     }
 
-    let results = FrameMove.perform([
+    let results = try await performMoves([
         move(1, pid: 40, result: .cannotComplete),
         move(2, pid: 41, result: .success),
         move(3, pid: 40, result: .success),
@@ -303,22 +303,188 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
     #expect(placement.frame.width == 1100)
 }
 
-@Test func `a slow app does not block a second move in another app`() {
+@Test func `a slow app does not block a second move in another app`() async throws {
     let secondMove = DispatchSemaphore(value: 0)
-    let results = FrameMove.perform([
-        FrameMove(id: 1, pid: 40, placement: WindowPlacement(frame: initial)) { placement in
+    let results = try await performMoves([
+        FrameMove(id: 1, pid: 40, frame: target) { placement, target in
             placement.move(
                 to: target, now: 0,
                 setSize: { _ in secondMove.wait(timeout: .now() + 1) == .success ? .success : .cannotComplete },
                 setPosition: { _ in .success }
             )
         },
-        FrameMove(id: 2, pid: 41, placement: WindowPlacement(frame: initial)) { _ in .success },
-        FrameMove(id: 3, pid: 41, placement: WindowPlacement(frame: initial)) { _ in
+        FrameMove(id: 2, pid: 41, frame: target) { _, _ in .success },
+        FrameMove(id: 3, pid: 41, frame: target) { _, _ in
             secondMove.signal()
             return .success
         }
     ])
     #expect(results[1]?.error == .success)
     #expect(results[1]?.placement.frame == target)
+}
+
+private func performMoves(_ moves: [FrameMove]) async throws -> [CGWindowID: FrameMove.Result] {
+    var scheduler = FrameScheduler()
+    var placements: [CGWindowID: WindowPlacement] = [:]
+    for move in moves {
+        scheduler.enqueue(move)
+        placements[move.id] = WindowPlacement(frame: initial)
+    }
+    scheduler.submit(placements: placements)
+    var results: [FrameMove.Result] = []
+    while scheduler.busy {
+        results += try await scheduler.waitForResults()
+    }
+    return Dictionary(uniqueKeysWithValues: results.map { ($0.id, $0) })
+}
+
+private extension FrameScheduler {
+    mutating func waitForResults() async throws -> [FrameMove.Result] {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < deadline {
+            let results = collect().flatMap(\.self)
+
+            if !results.isEmpty { return results }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        throw CancellationError()
+    }
+}
+
+@Test func `a blocked app keeps only the newest frame while another app continues`() async throws {
+    var scheduler = FrameScheduler()
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    var placements: [CGWindowID: WindowPlacement] = [1: .init(frame: initial), 2: .init(frame: initial)]
+    scheduler.enqueue(FrameMove(id: 1, pid: 40, frame: target) { placement, frame in
+        guard release.wait(timeout: .now() + 5) == .success else { return .cannotComplete }
+
+        placement.recordPosition(frame.origin)
+        return .success
+    })
+    scheduler.submit(placements: placements)
+    for tick in 1 ... 100 {
+        let frame = initial.offsetBy(dx: CGFloat(tick), dy: 0)
+        scheduler.enqueue(FrameMove(id: 1, pid: 40, frame: frame) { placement, frame in
+            #expect(placement.frame.origin == target.origin)
+            placement.recordPosition(frame.origin)
+            return .success
+        })
+        scheduler.enqueue(FrameMove(id: 2, pid: 41, frame: frame) { placement, frame in
+            placement.recordPosition(frame.origin)
+            return .success
+        })
+        scheduler.submit(placements: placements)
+        let results = try await scheduler.waitForResults()
+        #expect(results.map(\.id) == [2])
+        #expect(results.first?.placement.frame == frame)
+        placements[2] = results.first?.placement
+    }
+    release.signal()
+    let first = try await scheduler.waitForResults()
+    #expect(first.map(\.id) == [1])
+    placements[1] = first.first?.placement
+    scheduler.submit(placements: placements)
+    let final = try await scheduler.waitForResults()
+    #expect(final.map(\.id) == [1])
+    #expect(final.first?.placement.frame == initial.offsetBy(dx: 100, dy: 0))
+    #expect(!scheduler.busy)
+}
+
+@Test func `two different requests confirm a width bound until the next probe`() {
+    for widths in [[1000, 1200, 1600], [600, 400, 200]] {
+        var placement = WindowPlacement(frame: initial)
+        var requests: [Int] = []
+        func request(_ width: Int, at time: Double) {
+            var frame = initial
+            frame.size.width = CGFloat(width)
+            _ = placement.move(
+                to: frame, now: time, setSize: { size in
+                    requests.append(Int(size.width))
+                    return .success
+                }, setPosition: { _ in .success }
+            )
+            placement.observe(initial)
+        }
+
+        for width in widths.prefix(2) {
+            request(width, at: 0)
+            request(width, at: 1)
+        }
+        #expect(placement.constrainedWidth(for: widths[2]) == 800)
+        request(widths[2], at: 2)
+        #expect(requests == [widths[0], widths[0], widths[1], widths[1]])
+        request(widths[2], at: 12)
+        #expect(requests.last == widths[2])
+    }
+}
+
+@Test func `terminal rounding stays local to a single preset and invalidates on geometry changes`() {
+    var placement = WindowPlacement(frame: initial)
+    var rounded = initial
+    rounded.size.width = 805
+    for tick in 0 ..< 2 {
+        _ = placement.move(to: rounded, now: Double(tick), setSize: { _ in .success }, setPosition: { _ in .success })
+        placement.observe(initial)
+    }
+    #expect(placement.constrainedWidth(for: 805) == 800)
+    #expect(placement.constrainedWidth(for: 1000) == nil)
+    placement.observe(initial.insetBy(dx: 0, dy: 20))
+    #expect(placement.constrainedWidth(for: 805) == nil)
+}
+
+@Test func `a desktop change cancels queued moves and the rest of an active batch`() async throws {
+    let entered = OSAllocatedUnfairLock(initialState: false)
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    var scheduler = FrameScheduler()
+    let placements: [CGWindowID: WindowPlacement] = [1: .init(frame: initial), 2: .init(frame: initial)]
+    scheduler.enqueue(FrameMove(id: 1, pid: 40, frame: target) { _, _ in
+        entered.withLock { $0 = true }
+        return release.wait(timeout: .now() + 2) == .success ? .success : .cannotComplete
+    })
+    let stale = FrameMove(id: 2, pid: 40, frame: target) { _, _ in .success }
+    scheduler.enqueue(stale)
+    scheduler.submit(placements: placements)
+    let deadline = ContinuousClock.now + .seconds(1)
+    while !entered.withLock({ $0 }), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(1))
+    }
+    try #require(entered.withLock { $0 })
+    scheduler.enqueue(stale)
+    scheduler.discardPending()
+    release.signal()
+    let results = try await scheduler.waitForResults()
+    #expect(results.map(\.id) == [1])
+    #expect(results.first?.error == .success)
+    #expect(!scheduler.busy)
+}
+
+@Test func `closed windows and timed out apps leave no stale frame to replay`() async throws {
+    var scheduler = FrameScheduler()
+    let placements: [CGWindowID: WindowPlacement] = [1: .init(frame: initial)]
+    let move = FrameMove(id: 1, pid: 40, frame: target) { _, _ in .cannotComplete }
+    scheduler.enqueue(move)
+    scheduler.enqueue(FrameMove(id: 2, pid: 41, frame: target) { _, _ in .success })
+    scheduler.submit(placements: placements)
+    scheduler.enqueue(move)
+    let results = try await scheduler.waitForResults()
+    #expect(results.map(\.id) == [1])
+    #expect(results.first?.error == .cannotComplete)
+    #expect(!scheduler.busy)
+}
+
+@Test func `one slow resize can resume during the animation and repeated timeouts stop writes`() {
+    var renderer = WindowRenderer()
+    let missed = FrameMove.Result(id: 1, pid: 40, placement: .init(frame: initial), error: .cannotComplete)
+    renderer.apply([missed], now: 0)
+    #expect(!renderer.recovery.canMove(40, now: 0.008))
+    #expect(renderer.recovery.canMove(41, now: 0.008))
+    #expect(renderer.recovery.canMove(40, now: 0.020))
+    renderer.apply([.init(id: 1, pid: 40, placement: .init(frame: target), error: .success)], now: 0.03)
+    #expect(renderer.placements[1]?.frame == target)
+    renderer.apply([missed], now: 0.06)
+    #expect(renderer.recovery.canMove(40, now: 0.08))
+    renderer.apply([missed], now: 0.10)
+    #expect(renderer.recovery.isWaiting(40))
 }

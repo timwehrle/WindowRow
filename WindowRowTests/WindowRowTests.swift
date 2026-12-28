@@ -34,3 +34,19 @@ import Testing
     #expect(manager.state == .setup)
     #expect(requests == [23, 23])
 }
+
+@Test func `rapid focus selects only the final target and tolerates delayed activation`() {
+    var focus = FocusCoordinator()
+    focus.select(FocusTarget(id: 1, pid: 10))
+    #expect(focus.takeTarget()?.id == 1)
+    for id in 2 ... 100 {
+        focus.select(FocusTarget(id: UInt32(id), pid: 20))
+    }
+    #expect(!focus.shouldYield(to: 10, navigating: true))
+    #expect(!focus.shouldYield(to: 20, navigating: false))
+    #expect(focus.shouldYield(to: 30, navigating: false))
+    #expect(focus.takeTarget()?.id == 100)
+    #expect(focus.takeTarget() == nil)
+    focus.didScan()
+    #expect(focus.shouldYield(to: 20, navigating: true))
+}

@@ -7,6 +7,13 @@ struct WindowPlacement {
     var cornerRadius: Double?
     private var resize: ResizeAttempt?
     private var attemptedResize = false
+    private var limits: [WidthObservation] = []
+
+    private struct WidthObservation {
+        let requested: CGFloat
+        let accepted: CGFloat
+        let retryAfter: TimeInterval
+    }
 
     private struct ResizeAttempt {
         let target: CGSize
@@ -19,21 +26,46 @@ struct WindowPlacement {
     }
 
     mutating func observe(_ actual: CGRect) {
+        if actual.height != frame.height { limits.removeAll() }
         frame = actual
-        attemptedResize = false
+        defer { attemptedResize = false }
 
-        if actual.size == resize?.target {
-            resize = nil
+        // An app accepting a previously impossible width invalidates that bound.
+        limits.removeAll {
+            $0.requested > $0.accepted ? actual.width > $0.accepted : actual.width < $0.accepted
+        }
+        guard let resize else { return }
+
+        if actual.size == resize.target {
+            self.resize = nil
+        } else if attemptedResize, let deadline = resize.retryAfter, actual.size == resize.observed,
+                  actual.width != resize.target.width
+        {
+            limits.removeAll { $0.requested == resize.target.width }
+            limits.append(WidthObservation(
+                requested: resize.target.width, accepted: actual.width, retryAfter: deadline
+            ))
         }
     }
 
-    /// Reserve the accepted width only once repeated writes have entered backoff.
-    /// A late response or a different requested width invalidates the constraint.
+    /// A single mismatch can be terminal cell rounding. Only infer a minimum
+    /// or maximum when two different requests stop at the same width.
     func constrainedWidth(for requested: Int) -> Int? {
-        guard let resize, resize.retryAfter != nil, resize.target.width == CGFloat(requested),
-              resize.observed == frame.size, frame.width != resize.target.width else { return nil }
+        let width = CGFloat(requested)
+        for limit in limits {
+            if limit.requested == width { return Int(limit.accepted.rounded()) }
 
-        return Int(frame.width.rounded())
+            let growing = limit.requested > limit.accepted
+            guard growing ? width > limit.accepted : width < limit.accepted else { continue }
+
+            if limits.contains(where: {
+                $0.accepted == limit.accepted && $0.requested != limit.requested
+                    && ($0.requested > $0.accepted) == growing
+            }) {
+                return Int(limit.accepted.rounded())
+            }
+        }
+        return nil
     }
 
     /// A successful write can be clamped or still in flight. Treat the readback
@@ -54,6 +86,12 @@ struct WindowPlacement {
         setSize: (CGSize) -> AXError,
         setPosition: (CGPoint) -> AXError
     ) -> AXError {
+        limits.removeAll { now >= $0.retryAfter || target.height != frame.height }
+        var target = target
+
+        if target.height == frame.height, let width = constrainedWidth(for: Int(target.width.rounded())) {
+            target.size.width = CGFloat(width)
+        }
         var result = AXError.success
 
         // Some apps limit the new width to the space right of their current origin.

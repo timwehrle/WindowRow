@@ -34,3 +34,33 @@ actor FocusObserver {
         current = (pid, observer)
     }
 }
+
+/// Only the latest selection is raised once navigation and motion settle.
+/// An activation notification can arrive after the next shortcut has begun.
+struct FocusCoordinator {
+    private(set) var pending: FocusTarget?
+    private var issued: FocusTarget?
+
+    mutating func select(_ target: FocusTarget) {
+        pending = target
+    }
+
+    mutating func takeTarget() -> FocusTarget? {
+        guard let pending else { return nil }
+
+        self.pending = nil
+        issued = pending
+        return pending
+    }
+
+    func shouldYield(to frontmost: pid_t?, navigating: Bool) -> Bool {
+        guard pending != nil || navigating else { return false }
+        guard let frontmost else { return true }
+
+        return frontmost != issued?.pid && frontmost != pending?.pid
+    }
+
+    mutating func didScan() {
+        issued = nil
+    }
+}

@@ -123,7 +123,7 @@ actor Desktop {
     private var focusedWindow: CGWindowID?
 
     private var motionDisplay: CGDirectDisplayID? {
-        transitions.keys.first ?? slides.first { $0.value.moving }?.key
+        transitions.keys.first ?? slides.first { $0.value.moving }?.key ?? (renderer.busy ? screens.keys.first : nil)
     }
 
     private var focusedDisplay: CGDirectDisplayID? {
@@ -167,6 +167,7 @@ actor Desktop {
     ) -> Selection? {
         guard !Task.isCancelled else { return nil }
 
+        renderer.collectFrames()
         let focusedDisplay = focusedDisplay
         let display = scrollDisplay ?? focusedDisplay ?? fallback
         let current = display == focusedDisplay ? focusedWindow : nil
@@ -179,6 +180,7 @@ actor Desktop {
                       of: current, steps: steps, wrapping: scrollDisplay == nil, available: renderer.canActivate
                   ), let pid = renderer.owners[id], !Task.isCancelled else { return nil }
 
+            performance.emitEvent("Focus requested", "window \(id)")
             focusedWindow = id
             target = FocusTarget(id: id, pid: pid)
             strip.select(id, from: slide.position)
@@ -203,6 +205,7 @@ actor Desktop {
             target = nil
             layout(display, settings: settings, focused: id, preset: id, animated: animated)
         }
+        renderer.submitFrames()
         return Selection(
             display: display, target: target, presentation: presentation(on: display),
             moving: motionDisplay != nil, ring: settledFocusRing()
@@ -217,13 +220,25 @@ actor Desktop {
         time: TimeInterval,
         animated: Bool
     ) -> (moving: Bool, ring: FocusRing?) {
+        let interval = performance.beginInterval("Frame")
+        defer { performance.endInterval("Frame", interval) }
+        renderer.collectFrames()
         for display in screens.keys {
             guard !Task.isCancelled, var slide = slides[display] else { continue }
 
             let key = spaceKey(for: display)
             let previous = slide.position
+            let delta = deltas[display] ?? 0
 
-            if let delta = deltas[display], delta != 0 {
+            if animated, let transition = transitions[display], transition.shouldPause(
+                focused: focusedWindow, scrolling: delta != 0,
+                waiting: { renderer.waitingForResize($0, now: CACurrentMediaTime()) }
+            ) {
+                performance.emitEvent("Resize waiting for app")
+                continue
+            }
+
+            if delta != 0 {
                 strips[key]?.pan(by: delta)
 
                 if let target = strips[key]?.scroll {
@@ -240,6 +255,7 @@ actor Desktop {
 
             if transitions[display]?.moving == false { transitions[display] = nil }
         }
+        renderer.submitFrames()
         return (motionDisplay != nil, settledFocusRing())
     }
 
@@ -290,6 +306,8 @@ extension Desktop {
     }
 
     func tile(_ request: ScanRequest, previous: SpaceScan?) -> ScanResult? {
+        guard !Task.isCancelled, renderer.prepareScan() else { return .retry(previous) }
+
         let screens = request.screens
         let start = CACurrentMediaTime()
         defer {
@@ -442,6 +460,8 @@ private extension Desktop {
     ) {
         guard let screen = screens[display] else { return }
 
+        let interval = performance.beginInterval("Layout")
+        defer { performance.endInterval("Layout", interval) }
         let area = screen.viewport
         guard area.width >= 64, area.height >= 64 else { return }
 
@@ -465,7 +485,7 @@ private extension Desktop {
         slides[display] = slide
         let previous = transitions.removeValue(forKey: display)
 
-        if animated, let preset, let frame = renderer.placements[preset]?.frame {
+        if animated, let preset, let frame = renderer.targetFrame(preset) {
             transitions[display] = ResizeTransition(
                 preset: preset, strip: strip, start: Int(frame.width.rounded()), now: now, previous: previous
             )
@@ -474,20 +494,23 @@ private extension Desktop {
                 renderer.placements[id].map { Int($0.frame.width.rounded()) }
             }
         }
-        render(display, offset: slide.position, excluding: held ? moving : nil)
+        render(
+            display, offset: slide.position, excluding: held ? moving : nil,
+            animationFrame: preset != nil && (animated || renderer.busy), applySizes: preset != nil
+        )
     }
 
     func render(
         _ display: CGDirectDisplayID,
         offset: Int,
         excluding: CGWindowID? = nil,
-        animationFrame: Bool = false
+        animationFrame: Bool = false, applySizes: Bool = false
     ) {
         guard let screen = screens[display], let strip = strips[spaceKey(for: display)] else { return }
 
         renderer.render(
             strip, on: screen, offset: offset, transition: transitions[display],
-            excluding: excluding, animationFrame: animationFrame
+            excluding: excluding, animationFrame: animationFrame, applySizes: applySizes
         )
     }
 }

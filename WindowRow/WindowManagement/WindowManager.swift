@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Observation
+import os
 import QuartzCore
 
 @MainActor
@@ -31,7 +32,7 @@ final class WindowManager {
     private let focus = WindowFocus()
     private let observer = FocusObserver()
     private var activation: Task<Void, Never>?
-    private var focusAfterSlide: FocusTarget?
+    private var focusRequests = FocusCoordinator()
     private var scrolled: CGDirectDisplayID?
     private var actions: [WindowAction] = []
     private var scrollDisplay: CGDirectDisplayID?
@@ -109,7 +110,7 @@ final class WindowManager {
         let intervalChanged = updated.interval != settings.interval
 
         if settings.freeScrolling != updated.freeScrolling {
-            focusAfterSlide = nil
+            focusRequests = FocusCoordinator()
             gesture = ScrollGesture()
             scrolled = nil
             deltas.removeAll()
@@ -145,8 +146,20 @@ final class WindowManager {
         }
     }
 
-    private func activate(_ target: FocusTarget) {
+    private func requestFocus(_ target: FocusTarget) {
         activation?.cancel()
+        activation = nil
+        focusRequests.select(target)
+    }
+
+    private func settleNavigation() {
+        guard navigation == nil, displayLink == nil else { return }
+        guard let target = focusRequests.takeTarget() else {
+            refreshIfIdle()
+            return
+        }
+
+        performance.emitEvent("Focus activation", "window \(target.id)")
         activation = Task { [weak self, focus] in
             let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
             await focus.activate(target, frontmost: pid)
@@ -206,23 +219,12 @@ final class WindowManager {
                         focusPanel.apply(selection.ring, settings: settings.focus)
                     }
 
-                    // Raising a parked window can make macOS pull it onscreen mid-slide.
-                    if let target = selection.target {
-                        if selection.moving, displayLink != nil {
-                            activation?.cancel()
-                            activation = nil
-                            focusAfterSlide = target
-                        } else {
-                            focusAfterSlide = nil
-                            activate(target)
-                        }
-                    }
+                    if let target = selection.target { requestFocus(target) }
                     indicator.refresh(selection.presentation)
                 }
             }
             navigation = nil
-
-            refreshIfIdle()
+            settleNavigation()
         }
         return true
     }
@@ -286,8 +288,11 @@ extension WindowManager {
     }
 
     @objc private func drawFrame(_ link: CADisplayLink) {
-        // At most one AX pass can be in flight. Late frames consume the latest input.
-        guard frameTask == nil else { return }
+        // Coalesce input while Desktop prepares the next batch of frame targets.
+        guard frameTask == nil else {
+            performance.emitEvent("Skipped display tick")
+            return
+        }
 
         let frameStart = link.timestamp
         let time = link.targetTimestamp
@@ -311,12 +316,7 @@ extension WindowManager {
             displayLink = nil
             focusPanel.apply(frame.ring, settings: settings.focus)
 
-            if let target = focusAfterSlide {
-                focusAfterSlide = nil
-                activate(target)
-            } else {
-                refreshIfIdle()
-            }
+            settleNavigation()
         }
         deltas.removeAll()
         direct.removeAll()
@@ -328,7 +328,9 @@ extension WindowManager {
 extension WindowManager {
     func focusChanged() {
         // A user switch takes precedence even while desktop.perform is suspended.
-        if focusAfterSlide != nil || (navigation != nil && scrollDisplay != nil) {
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+
+        if focusRequests.shouldYield(to: frontmost, navigating: navigation != nil) {
             cancelWork()
         }
         scrolled = nil
@@ -416,6 +418,8 @@ extension WindowManager {
     }
 
     private func apply(_ snapshot: Desktop.Snapshot, settled: CGDirectDisplayID?) {
+        focusRequests.didScan()
+
         if let display = snapshot.motion {
             focusPanel.clear()
             startFrames(on: display)
@@ -469,7 +473,10 @@ extension WindowManager {
 
         scrolled = nil
 
-        if let target { activate(target) }
+        if let target {
+            requestFocus(target)
+            settleNavigation()
+        }
     }
 
     private func handleMouse(_ event: NSEvent) {
@@ -500,7 +507,7 @@ extension WindowManager {
         frameTask = nil
         activation?.cancel()
         activation = nil
-        focusAfterSlide = nil
+        focusRequests = FocusCoordinator()
         scrolled = nil
         navigation?.cancel()
         navigation = nil

@@ -1,5 +1,4 @@
-import CoreGraphics
-import Foundation
+import SwiftUI
 
 /// A display consumes the latest target at its own refresh rate. Reversals
 /// start at the last drawn position, even if an AX write took several frames.
@@ -9,7 +8,7 @@ struct Slide {
     private var destination: Int
     private var start: TimeInterval = 0
     private var duration: TimeInterval = 0.095
-    private var initialSlope = 0.0
+    private var curve = UnitCurve.linear
     private var lastFrame: TimeInterval?
 
     init(at position: Int) {
@@ -45,14 +44,22 @@ struct Slide {
         start = time
         self.duration = duration
         lastFrame = paced ? time : nil
-        let limit = 3 * Double(destination - origin)
-        initialSlope = min(max(0, limit), max(min(0, limit), speed * duration))
+        guard moving else { return }
+
+        // Give focus and resize more time to settle. Wheel input keeps its
+        // symmetric timing with evenly spaced control points.
+        let startX = paced ? 0.25 : 1.0 / 3
+        let endX = paced ? 0.55 : 2.0 / 3
+        // The initial slope is y / x. Bound it to prevent overshooting on retarget.
+        let slope = speed * duration / Double(destination - origin)
+        curve = .bezier(
+            startControlPoint: UnitPoint(x: startX, y: min(1, max(0, slope * startX))),
+            endControlPoint: UnitPoint(x: endX, y: 1)
+        )
     }
 
     private func velocity(at time: TimeInterval) -> Double {
-        let progress = progress(at: time)
-        let slope = 6 * Double(destination - origin) * progress + initialSlope * (1 - 3 * progress)
-        return (1 - progress) * slope / duration
+        curve.velocity(at: progress(at: time)) * Double(destination - origin) / duration
     }
 
     private func progress(at time: TimeInterval) -> Double {
@@ -70,12 +77,7 @@ struct Slide {
             self.lastFrame = now
         }
 
-        // Cubic Hermite interpolation with zero velocity at the destination.
-        let progress = progress(at: now)
-        let remaining = 1 - progress
-        let distance = Double(destination - origin)
-        let offset = progress * progress * (3 - 2 * progress) * distance
-            + progress * remaining * remaining * initialSlope
+        let offset = curve.value(at: progress(at: now)) * Double(destination - origin)
         position = origin + Int(offset.rounded())
     }
 }
@@ -125,6 +127,12 @@ struct ResizeTransition {
         } else {
             width = Slide(at: targetWidth)
         }
+    }
+
+    /// Keep a preset and its neighboring columns on the same step. A new
+    /// focus or user scroll takes priority over waiting for the old window.
+    func shouldPause(focused: CGWindowID?, scrolling: Bool, waiting: (CGWindowID) -> Bool) -> Bool {
+        presetIndex != nil && focused == id && !scrolling && waiting(id)
     }
 
     func shift(at index: Int) -> Int {

@@ -11,6 +11,55 @@ struct WindowRenderer {
     private(set) var placements: [CGWindowID: WindowPlacement] = [:]
     private(set) var owners: [CGWindowID: pid_t] = [:]
     var recovery = WindowRecovery()
+    private var scheduler = FrameScheduler()
+
+    var busy: Bool { scheduler.busy }
+
+    func targetFrame(_ id: CGWindowID) -> CGRect? {
+        guard let pid = owners[id] else { return nil }
+
+        return scheduler.target(id, pid: pid) ?? placements[id]?.frame
+    }
+
+    mutating func prepareScan() -> Bool {
+        scheduler.discardPending()
+        collectFrames()
+        return !busy
+    }
+
+    func waitingForResize(_ id: CGWindowID, now: TimeInterval) -> Bool {
+        guard let pid = owners[id], !recovery.isWaiting(pid) else { return false }
+
+        return scheduler.target(id, pid: pid) != nil || !recovery.canMove(pid, now: now)
+    }
+
+    mutating func collectFrames() {
+        for batch in scheduler.collect() {
+            apply(batch, now: CACurrentMediaTime())
+        }
+    }
+
+    mutating func apply(_ batch: [FrameMove.Result], now: TimeInterval) {
+        for result in batch {
+            placements[result.id] = result.placement
+
+            if result.error != .success, result.error != .cannotComplete {
+                log.debug("Window \(result.id) move failed with AX error \(result.error.rawValue)")
+            }
+        }
+        guard let last = batch.last else { return }
+
+        if last.error == .cannotComplete {
+            performance.emitEvent("Missed AX frame", "pid \(last.pid)")
+            recovery.missedFrame(last.pid, now: now)
+        } else if batch.allSatisfy({ $0.error == .success }) {
+            recovery.moved(last.pid)
+        }
+    }
+
+    mutating func submitFrames() {
+        scheduler.submit(placements: placements)
+    }
 
     mutating func observe(_ windows: [CGWindowID: AXUIElement], visible: WindowInventory) {
         self.windows = windows
@@ -43,9 +92,8 @@ struct WindowRenderer {
 
     mutating func render(
         _ strip: Strip, on screen: DisplayArea, offset: Int, transition: ResizeTransition?,
-        excluding: CGWindowID? = nil, animationFrame: Bool
+        excluding: CGWindowID? = nil, animationFrame: Bool, applySizes: Bool = false
     ) {
-        var moves: [FrameMove] = []
         for (index, id) in strip.order.enumerated() where id != excluding {
             guard !Task.isCancelled else { return }
             guard let window = windows[id], let pid = owners[id], recovery.canMove(pid, now: CACurrentMediaTime()),
@@ -62,29 +110,36 @@ struct WindowRenderer {
             if !animationFrame, transition?.id != id {
                 frame.size.width = CGFloat(strip.requestedWidth(of: id))
             }
-            guard frame != placement.frame else { continue }
 
             if animationFrame {
-                // Only the transitioning window changes size between scans.
-                if id != transition?.id {
-                    guard frame.origin != placement.frame.origin else { continue }
+                // A reversal can return to the committed frame while a newer
+                // write is still running. Compare against the queued target.
+                let latest = scheduler.target(id, pid: pid) ?? placement.frame
 
-                    frame.size = placement.frame.size
-                }
+                if !applySizes, transition?.id != id { frame.size = latest.size }
+                guard frame != latest else { continue }
 
-                // AXUIElement is not Sendable. Each handle belongs to one move,
-                // accessed under its lock while Desktop waits synchronously.
+                // Each AX handle is confined to its process batch. A scan
+                // drains active batches before replacing or reusing handles.
                 let handle = OSAllocatedUnfairLock(uncheckedState: window)
-                moves.append(FrameMove(id: id, pid: pid, placement: placement) { [frame] current in
+                scheduler.enqueue(FrameMove(id: id, pid: pid, frame: frame) { current, target in
                     handle.withLockUnchecked { window in
                         current.move(
-                            to: frame, now: CACurrentMediaTime(),
-                            setSize: window.setSize, setPosition: window.setPosition
+                            to: target, now: CACurrentMediaTime(),
+                            setSize: { size in
+                                // A relayout can take a full 30 Hz frame. Give size
+                                // writes extra time without slowing position-only moves.
+                                AXUIElementSetMessagingTimeout(window, 0.05)
+                                defer { AXUIElementSetMessagingTimeout(window, 0.03) }
+                                return window.setSize(size)
+                            },
+                            setPosition: window.setPosition
                         )
                     }
                 })
                 continue
             }
+            guard frame != placement.frame else { continue }
 
             AXUIElementSetMessagingTimeout(window, 0.1)
             defer { AXUIElementSetMessagingTimeout(window, 0.03) }
@@ -98,31 +153,6 @@ struct WindowRenderer {
                 timedOut(pid)
             } else if result != .success {
                 log.debug("Window \(id) move failed with AX error \(result.rawValue)")
-            }
-        }
-
-        performMoves(moves, resizing: transition?.id)
-    }
-
-    private mutating func performMoves(_ moves: [FrameMove], resizing: CGWindowID?) {
-        guard !moves.isEmpty else { return }
-
-        let results = FrameMove.perform(moves)
-        let stalled = Set(moves.filter { results[$0.id]?.error == .cannotComplete }.map(\.pid))
-        for move in moves {
-            guard let result = results[move.id] else { continue }
-
-            // Even a failed resize can have successfully moved one edge.
-            placements[move.id] = result.placement
-            switch result.error {
-            case .success:
-                if !stalled.contains(move.pid) { recovery.moved(move.pid) }
-            case .cannotComplete where move.id == resizing:
-                recovery.deferUntilScan(move.pid, now: CACurrentMediaTime())
-            case .cannotComplete:
-                recovery.missedFrame(move.pid, now: CACurrentMediaTime())
-            default:
-                log.debug("Window \(move.id) move failed with AX error \(result.error.rawValue)")
             }
         }
     }

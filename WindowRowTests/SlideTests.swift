@@ -14,6 +14,19 @@ import Testing
     #expect(!fast.moving)
 }
 
+@Test func `keyboard motion covers more ground early and lands gently`() {
+    var slide = Slide(at: 0)
+    slide.aim(at: 800, now: 0, animated: true)
+    slide.advance(to: 0.045)
+    let firstQuarter = slide.position
+    slide.advance(to: 0.09)
+    #expect(slide.position > 440)
+    slide.advance(to: 0.135)
+    #expect(800 - slide.position < firstQuarter)
+    slide.advance(to: 0.18)
+    #expect(slide.position == 800)
+}
+
 @Test func `reversing mid slide preserves position and direct input takes over`() {
     var slide = Slide(at: 0)
     slide.aim(at: 600, now: 0, animated: true)
@@ -219,4 +232,37 @@ import Testing
     #expect(next.frame(on: screen, offset: 0).width >= first.frame(on: screen, offset: 0).width)
     next.advance(to: 0.3, frameStart: 0.09, animated: true)
     #expect(next.frame(on: screen, offset: 0) == area)
+}
+
+@Test func `slow preset writes keep the neighbor aligned without a final jump`() throws {
+    let area = CGRect(x: 0, y: 0, width: 2548, height: 1398)
+    let screen = DisplayArea(bounds: area, viewport: area, gap: 6)
+    var strip = Strip()
+    let settings = Settings(gap: 6)
+    strip.arrange([1, 2], focused: 1, viewport: 2548, settings: settings)
+    strip.cycleWidth(of: 1, increasing: true, settings: settings)
+    strip.arrange([1, 2], focused: 1, viewport: 2548, settings: settings)
+    var transition = try #require(ResizeTransition(preset: 1, strip: strip, start: 1271, now: 0))
+    #expect(!transition.shouldPause(focused: 2, scrolling: false) { _ in true })
+    #expect(!transition.shouldPause(focused: 1, scrolling: true) { _ in true })
+    var previous: CGFloat = 1271
+    var steps = 0
+    // A busy editor accepts one resize every four 120 Hz display ticks.
+    for tick in 1 ... 60 where transition.moving {
+        let busy = !tick.isMultiple(of: 4)
+        let paused = transition.shouldPause(focused: 1, scrolling: false) { id in id == 1 && busy }
+        #expect(paused == busy)
+        guard !paused else { continue }
+
+        transition.advance(to: Double(tick) / 120, frameStart: Double(tick - 1) / 120, animated: true)
+        let frame = transition.frame(on: screen, offset: 0)
+        let neighbor = strip.leftEdge(at: 1, scrollOffset: 0) + transition.shift(at: 1)
+        #expect(neighbor == Int(frame.maxX) + 6)
+        #expect(frame.width > previous && frame.width - previous < 65)
+        previous = frame.width
+        steps += 1
+    }
+    #expect(steps >= 10)
+    #expect(!transition.moving)
+    #expect(previous == CGFloat(strip.width(of: 1)))
 }

@@ -464,3 +464,23 @@ private extension Strip {
     #expect(strip.scroll == 746)
     #expect(strip.width(of: 2) == 740)
 }
+
+@Test func `repeated display changes and closes keep the focused preset visible`() {
+    var strip = Strip()
+    let settings = Settings(gap: 6)
+    strip.arrange([1, 2, 3], focused: 2, viewport: 2548, settings: settings)
+    for tick in 0 ..< 100 {
+        strip.cycleWidth(of: 2, increasing: true, settings: settings)
+        let viewport = tick.isMultiple(of: 3) ? 2548 : 1012
+        let ids: [UInt32] = tick.isMultiple(of: 2) ? [2, 3] : [1, 2, 3]
+        strip.arrange(ids, focused: 2, viewport: viewport, settings: settings)
+        strip.select(3, from: strip.scroll)
+        strip.select(2, from: strip.scroll)
+        let left = strip.positions[2] ?? -1
+        #expect(left >= 0)
+        #expect(left + strip.width(of: 2) <= viewport)
+        #expect(strip.positions[3] == left + strip.width(of: 2) + settings.gap)
+
+        if tick % 4 == 1 { #expect(strip.width(of: 2) == viewport) }
+    }
+}
