@@ -1,6 +1,49 @@
 import AppKit
 import Observation
 
+struct SpaceTransition: Equatable, Sendable {
+    struct Layer: Equatable, Sendable {
+        let offsetX: CGFloat
+        let scale: CGFloat
+        let opacity: CGFloat
+    }
+
+    static let duration: TimeInterval = 0.28
+
+    let direction: CGFloat
+
+    init(from source: SpaceInfo?, to target: SpaceInfo?) {
+        guard let source, let target, source.index != target.index else {
+            direction = 0
+            return
+        }
+
+        direction = target.index > source.index ? 1 : -1
+    }
+
+    func outgoing(at progress: Double) -> Layer {
+        let phase = min(1, max(0, progress / 0.52))
+        let eased = 1 - pow(1 - phase, 2.2)
+        return Layer(
+            offsetX: -direction * 14 * eased,
+            scale: 1 - 0.18 * eased,
+            opacity: pow(1 - phase, 1.5)
+        )
+    }
+
+    func incoming(at progress: Double) -> Layer {
+        let phase = min(1, max(0, (progress - 0.14) / 0.86))
+        let eased = 1 - pow(1 - phase, 3.5)
+        let alphaPhase = min(1, phase / 0.65)
+        let opacity = alphaPhase * alphaPhase * (3 - 2 * alphaPhase)
+        return Layer(
+            offsetX: direction * 15 * (1 - eased),
+            scale: 0.84 + 0.16 * eased,
+            opacity: opacity
+        )
+    }
+}
+
 @MainActor
 @Observable
 final class StripIndicator {
@@ -13,7 +56,14 @@ final class StripIndicator {
 
     private enum Animation {
         case focus(IconRow)
-        case space(NSImage, NSImage, CGFloat)
+        case space(outgoing: NSImage?, incoming: NSImage?, transition: SpaceTransition)
+
+        var duration: TimeInterval {
+            switch self {
+            case .focus: 0.18
+            case .space: SpaceTransition.duration
+            }
+        }
     }
 
     @ObservationIgnored private var icons: [String: NSImage] = [:]
@@ -23,9 +73,52 @@ final class StripIndicator {
     func refresh(_ presentation: StripPresentation, switching: Bool = false) {
         guard presentation != lastPresentation else { return }
 
-        let changingSpace = switching || lastPresentation?.key != presentation.key
-        let travel = Self.travel(from: space, to: presentation.space)
+        let previousSpace = space
+        let changingSpace = lastPresentation != nil && (switching || lastPresentation?.key != presentation.key)
+        let transition = SpaceTransition(from: previousSpace, to: presentation.space)
         space = presentation.space
+        let (next, resolved, loadedNewIcon) = resolveRow(from: presentation)
+        // Retry incomplete lookups on the next poll, including missing images.
+        lastPresentation = resolved ? presentation : nil
+        let spaceChanged = changingSpace && previousSpace?.id != presentation.space?.id
+        guard next != destination || spaceChanged else {
+            if loadedNewIcon { finish() }
+            return
+        }
+
+        let interruptedSpace = if case .space = animation {
+            true
+        } else {
+            false
+        }
+        stopAnimation()
+        destination = next
+        guard let screen = NSScreen.main,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        else {
+            finish()
+            return
+        }
+
+        if changingSpace || interruptedSpace {
+            let incoming = image(for: next)
+            guard stack != nil || incoming != nil else {
+                finish()
+                return
+            }
+
+            startAnimation(.space(outgoing: stack, incoming: incoming, transition: transition), on: screen)
+        } else {
+            guard stack != nil, !next.positions.isEmpty else {
+                finish()
+                return
+            }
+
+            startAnimation(.focus(row), on: screen)
+        }
+    }
+
+    private func resolveRow(from presentation: StripPresentation) -> (row: IconRow, resolved: Bool, loadedIcon: Bool) {
         var bundles: [pid_t: String] = [:]
         var resolved = true
         let next = presentation.row { pid in
@@ -49,55 +142,22 @@ final class StripIndicator {
                 resolved = false
             }
         }
-        // Retry incomplete lookups on the next poll, including missing images.
-        lastPresentation = resolved ? presentation : nil
-        guard next != destination else {
-            if missing.contains(where: { icons[$0] != nil }) { finish() }
-            return
-        }
-
-        let interruptedSpace = if case .space = animation {
-            true
-        } else {
-            false
-        }
-        stopAnimation()
-        destination = next
-        guard let stack, let screen = NSScreen.main, !next.positions.isEmpty,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        else {
-            finish()
-            return
-        }
-
-        if changingSpace || interruptedSpace {
-            guard let incoming = image(for: next) else {
-                finish()
-                return
-            }
-
-            animation = .space(stack, incoming, travel)
-        } else {
-            animation = .focus(row)
-        }
-        started = CACurrentMediaTime()
-        let displayLink = screen.displayLink(target: self, selector: #selector(tick(_:)))
-        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
-        link = displayLink
-        displayLink.add(to: .main, forMode: .common)
+        return (next, resolved, missing.contains { icons[$0] != nil })
     }
 
-    /// Keep each group intact. A move to the next desktop enters from the right.
-    static func travel(from source: SpaceInfo?, to target: SpaceInfo?) -> CGFloat {
-        guard let source, let target, source.index != target.index else { return 0 }
-
-        return target.index > source.index ? 10 : -10
+    private func startAnimation(_ next: Animation, on screen: NSScreen) {
+        animation = next
+        started = CACurrentMediaTime()
+        let displayLink = screen.displayLink(target: self, selector: #selector(tick(_:)))
+        displayLink.preferredFrameRateRange = WindowManager.frameRate(for: screen.maximumFramesPerSecond)
+        link = displayLink
+        displayLink.add(to: .main, forMode: .common)
     }
 
     @objc private func tick(_ sender: CADisplayLink) {
         guard sender === link, let animation else { return }
 
-        let progress = min(1, max(0, (sender.targetTimestamp - started) / 0.18))
+        let progress = min(1, max(0, (sender.targetTimestamp - started) / animation.duration))
         guard progress < 1 else {
             finish()
             return
@@ -107,24 +167,87 @@ final class StripIndicator {
         case let .focus(start):
             row = start.sliding(to: destination, progress: 1 - pow(1 - progress, 3))
             stack = image(for: row)
-        case let .space(outgoing, incoming, travel):
-            let amount = progress * progress * (3 - 2 * progress)
-            stack = Self.blend(outgoing, incoming, travel: travel, amount: amount)
+        case let .space(outgoing, incoming, transition):
+            stack = Self.blend(outgoing: outgoing, incoming: incoming, transition: transition, progress: progress)
         }
     }
 
-    private static func blend(_ outgoing: NSImage, _ incoming: NSImage, travel: CGFloat, amount: CGFloat) -> NSImage {
-        NSImage(size: outgoing.size, flipped: false) { rect in
-            outgoing.draw(
-                in: rect.offsetBy(dx: -travel * amount, dy: 0), from: .zero,
-                operation: .sourceOver, fraction: 1 - amount
-            )
-            incoming.draw(
-                in: rect.offsetBy(dx: travel * (1 - amount), dy: 0), from: .zero,
-                operation: .plusLighter, fraction: amount
-            )
+    private static func blend(
+        outgoing: NSImage?,
+        incoming: NSImage?,
+        transition: SpaceTransition,
+        progress: Double
+    ) -> NSImage {
+        let size = NSSize(width: 32, height: 18)
+        return NSImage(size: size, flipped: false) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+
+            context.interpolationQuality = .high
+
+            if let outgoing {
+                draw(outgoing, layer: transition.outgoing(at: progress), in: rect, context: context)
+            }
+
+            if let incoming {
+                draw(incoming, layer: transition.incoming(at: progress), in: rect, context: context)
+            }
             return true
         }
+    }
+
+    private static func draw(
+        _ image: NSImage,
+        layer: SpaceTransition.Layer,
+        in rect: CGRect,
+        context: CGContext
+    ) {
+        guard layer.opacity > 0.005 else { return }
+
+        let feather = min(1, abs(layer.offsetX) / 4)
+        context.saveGState()
+
+        if feather > 0.01 {
+            context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
+        }
+
+        context.saveGState()
+        context.translateBy(x: rect.midX + layer.offsetX, y: rect.midY)
+        context.scaleBy(x: layer.scale, y: layer.scale)
+        context.translateBy(x: -rect.midX, y: -rect.midY)
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: layer.opacity)
+        context.restoreGState()
+
+        if feather > 0.01 {
+            applyEdgeFeather(in: rect, strength: feather, context: context)
+            context.endTransparencyLayer()
+        }
+        context.restoreGState()
+    }
+
+    private static func applyEdgeFeather(in rect: CGRect, strength: CGFloat, context: CGContext) {
+        let edgeAlpha = 1 - strength
+        let colors = [
+            CGColor(gray: 0, alpha: edgeAlpha),
+            CGColor(gray: 0, alpha: 1),
+            CGColor(gray: 0, alpha: 1),
+            CGColor(gray: 0, alpha: edgeAlpha)
+        ] as CFArray
+        let locations: [CGFloat] = [0, 0.125, 0.875, 1]
+        guard let gradient = CGGradient(
+            colorsSpace: CGColorSpaceCreateDeviceGray(),
+            colors: colors,
+            locations: locations
+        ) else { return }
+
+        context.saveGState()
+        context.setBlendMode(.destinationIn)
+        context.drawLinearGradient(
+            gradient,
+            start: CGPoint(x: rect.minX, y: rect.midY),
+            end: CGPoint(x: rect.maxX, y: rect.midY),
+            options: []
+        )
+        context.restoreGState()
     }
 
     private func stopAnimation() {

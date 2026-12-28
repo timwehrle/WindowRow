@@ -136,6 +136,28 @@ private let desktopSpaces = DisplaySpaces(
     #expect(!partial.isComplete(comparedTo: desktopSpaces, displays: [1, 2]))
 }
 
+@Test func `space transition glides directionally and settles cleanly`() {
+    let first = SpaceInfo(id: 10, index: 1, count: 3)
+    let second = SpaceInfo(id: 20, index: 2, count: 3)
+
+    let forward = SpaceTransition(from: first, to: second)
+    let backward = SpaceTransition(from: second, to: first)
+    let neutral = SpaceTransition(from: first, to: first)
+    #expect(forward.direction == 1)
+    #expect(backward.direction == -1)
+    #expect(neutral.direction == 0)
+
+    #expect(forward.outgoing(at: 0) == SpaceTransition.Layer(offsetX: 0, scale: 1, opacity: 1))
+    #expect(forward.incoming(at: 0).opacity == 0)
+    #expect(forward.incoming(at: 0).offsetX > 0)
+
+    #expect(forward.outgoing(at: 0.6).opacity == 0)
+    #expect(forward.outgoing(at: 0.6).offsetX < 0)
+    #expect(forward.incoming(at: 0.6).opacity > 0.8)
+
+    #expect(forward.incoming(at: 1) == SpaceTransition.Layer(offsetX: 0, scale: 1, opacity: 1))
+}
+
 @Test func `WindowServer Space arrays are managed and resolve the main display`() throws {
     // Explicit CF types make missing ownership annotations a compile error even on
     // headless machines where WindowServer cannot return a display list.
