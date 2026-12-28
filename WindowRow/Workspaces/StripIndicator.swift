@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import SwiftUI
 
 struct SpaceTransition: Equatable, Sendable {
     struct Layer: Equatable, Sendable {
@@ -8,7 +9,11 @@ struct SpaceTransition: Equatable, Sendable {
         let opacity: CGFloat
     }
 
-    static let duration: TimeInterval = 0.28
+    static let duration: TimeInterval = 0.26
+    private static let curve = UnitCurve.bezier(
+        startControlPoint: UnitPoint(x: 0.25, y: 0),
+        endControlPoint: UnitPoint(x: 0.25, y: 1)
+    )
 
     let direction: CGFloat
 
@@ -22,24 +27,23 @@ struct SpaceTransition: Equatable, Sendable {
     }
 
     func outgoing(at progress: Double) -> Layer {
-        let phase = min(1, max(0, progress / 0.52))
-        let eased = 1 - pow(1 - phase, 2.2)
-        return Layer(
-            offsetX: -direction * 14 * eased,
-            scale: 1 - 0.18 * eased,
-            opacity: pow(1 - phase, 1.5)
-        )
+        layer(at: progress, incoming: false)
     }
 
     func incoming(at progress: Double) -> Layer {
-        let phase = min(1, max(0, (progress - 0.14) / 0.86))
-        let eased = 1 - pow(1 - phase, 3.5)
-        let alphaPhase = min(1, phase / 0.65)
-        let opacity = alphaPhase * alphaPhase * (3 - 2 * alphaPhase)
+        layer(at: progress, incoming: true)
+    }
+
+    private func layer(at progress: Double, incoming: Bool) -> Layer {
+        let travel = Self.curve.value(at: min(1, max(0, progress)))
+        // Keep both stacks on the same timeline so the menu bar never fades through a gap.
+        let phase = min(1, max(0, (travel - 0.15) / 0.7))
+        let opacity = phase * phase * (3 - 2 * phase)
+        let offset = direction * (incoming ? 1 - travel : -travel)
         return Layer(
-            offsetX: direction * 15 * (1 - eased),
-            scale: 0.84 + 0.16 * eased,
-            opacity: opacity
+            offsetX: 12 * offset,
+            scale: 1 - 0.06 * abs(offset),
+            opacity: incoming ? opacity : 1 - opacity
         )
     }
 }

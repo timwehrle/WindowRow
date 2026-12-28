@@ -151,6 +151,17 @@ private let desktopSpaces = DisplaySpaces(
     #expect(forward.incoming(at: 0).opacity == 0)
     #expect(forward.incoming(at: 0).offsetX > 0)
 
+    for frame in 0 ... 30 {
+        let progress = Double(frame) / 30
+        let outgoing = forward.outgoing(at: progress)
+        let incoming = forward.incoming(at: progress)
+        #expect(abs(outgoing.opacity + incoming.opacity - 1) < 0.001)
+        #expect(outgoing.offsetX == -backward.outgoing(at: progress).offsetX)
+        #expect(incoming.offsetX == -backward.incoming(at: progress).offsetX)
+        #expect(neutral.incoming(at: progress).scale == 1)
+        #expect(neutral.outgoing(at: progress).scale == 1)
+    }
+
     #expect(forward.outgoing(at: 0.6).opacity == 0)
     #expect(forward.outgoing(at: 0.6).offsetX < 0)
     #expect(forward.incoming(at: 0.6).opacity > 0.8)
