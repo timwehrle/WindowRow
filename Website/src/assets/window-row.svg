@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 232" width="720" height="232">
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".6">
+      <stop stop-color="#b7e5ff"/><stop offset=".5" stop-color="#739fff"/><stop offset="1" stop-color="#b8aafa"/>
+    </linearGradient>
+    <linearGradient id="wave" x2=".8" y2="1">
+      <stop stop-color="#83dbff"/><stop offset="1" stop-color="#3149ce"/>
+    </linearGradient>
+    <linearGradient id="folder" x2="0" y2="1">
+      <stop stop-color="#87dfff"/><stop offset="1" stop-color="#329df9"/>
+    </linearGradient>
+    <filter id="shadow" x="-25%" y="-30%" width="150%" height="175%">
+      <feDropShadow dx="0" dy="7" stdDeviation="9" flood-color="#13265d" flood-opacity=".35"/>
+    </filter>
+    <g id="controls">
+      <circle r="4" fill="#ff6058"/><circle cx="13" r="4" fill="#ffbd44"/><circle cx="26" r="4" fill="#27c840"/>
+    </g>
+    <g id="file">
+      <path fill="#278cef" d="M0 5Q0 0 5 0H15L20 4H36Q40 4 40 8V24H0Z"/>
+      <rect y="7" width="40" height="24" rx="4" fill="url(#folder)"/>
+      <rect x="4" y="37" width="32" height="4" rx="2" fill="#abb5c4"/>
+    </g>
+  </defs>
+  <rect width="720" height="232" fill="url(#sky)"/>
+  <path d="M0 29C204 4 335 405 720 0V232H0Z" fill="url(#wave)"/>
+  <path d="M0 78C166 343 573 32 720 120V232H0Z" fill="url(#wave)"/>
+  <path d="M0 221Q165 113 349 232H0Z" fill="#5161d9"/>
+  <g filter="url(#shadow)">
+    <rect x="-140" y="30" width="320" height="172" rx="12" fill="#222839"/>
+    <rect x="200" y="30" width="320" height="172" rx="12" fill="white"/>
+    <rect x="540" y="30" width="320" height="172" rx="12" fill="#fffdf9"/>
+  </g>
+  <!-- Editor -->
+  <path stroke="#383f52" d="M0 60H180"/>
+  <g fill="none" stroke-width="5" stroke-linecap="round">
+    <path stroke="#c198ff" d="M0 49h32M15 81h23M29 97h16M55 145h36"/>
+    <path stroke="#8bd3ff" d="M48 81h48M30 113h35M0 161h29"/>
+    <path stroke="#8cdac6" d="M55 97h60M76 113h55M15 145h30"/>
+    <path stroke="#8a94b0" d="M0 129h16M0 177h8"/>
+  </g>
+  <!-- Focused file browser -->
+  <rect x="195" y="25" width="330" height="182" rx="17" stroke="#006cff" stroke-width="4" fill="none"/>
+  <path d="M212 30H290V202H212Q200 202 200 190V42Q200 30 212 30" fill="#eaf0fa"/>
+  <use href="#controls" x="217" y="47"/>
+  <rect x="207" y="69" width="76" height="18" rx="5" fill="#c6defd"/>
+  <path stroke="#398afa" stroke-width="7" stroke-linecap="round" d="M218 78h.1M218 99h.1M218 120h.1M218 141h.1"/>
+  <path stroke="#8da1bf" stroke-width="5" stroke-linecap="round" d="M230 78h34M230 99h26M230 120h38M230 141h30"/>
+  <path stroke="#95a0b1" stroke-width="2" stroke-linecap="round" fill="none" d="M310 43l-4 4 4 4m12-8 4 4-4 4M495 49l4 4"/>
+  <circle cx="492" cy="46" r="4.5" stroke="#95a0b1" stroke-width="2" fill="none"/>
+  <path stroke="#edf0f5" d="M290 63h230"/>
+  <use href="#file" x="318" y="81"/><use href="#file" x="385" y="81"/><use href="#file" x="452" y="81"/>
+  <use href="#file" x="318" y="141"/><use href="#file" x="385" y="141"/><use href="#file" x="452" y="141"/>
+  <!-- Notes -->
+  <use href="#controls" x="557" y="47"/>
+  <path stroke="#ede9df" d="M540 60h180"/>
+  <path stroke="#434755" stroke-width="9" stroke-linecap="round" d="M565 83h76"/>
+  <g fill="none" stroke="#f1b431" stroke-width="2">
+    <circle cx="566" cy="110" r="5" fill="#f1b431"/><circle cx="566" cy="132" r="5"/><circle cx="566" cy="154" r="5"/>
+  </g>
+  <path stroke="#fff" fill="none" stroke-width="1.5" d="M563 110l2 2 4-4"/>
+  <path stroke="#bcc1ca" stroke-width="5" stroke-linecap="round" d="M581 110h91M581 132h124M581 154h70"/>
+</svg>

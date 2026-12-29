@@ -2,25 +2,19 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
-// https://astro.build/config
 export default defineConfig({
+	site: 'https://windowrow.com',
+	redirects: { '/': '/docs/' },
 	integrations: [
 		starlight({
-			title: 'My Docs',
-			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/withastro/starlight' }],
-			sidebar: [
-				{
-					label: 'Guides',
-					items: [
-						// Each item here is one entry in the navigation menu.
-						{ label: 'Example Guide', slug: 'guides/example' },
-					],
-				},
-				{
-					label: 'Reference',
-					items: [{ autogenerate: { directory: 'reference' } }],
-				},
-			],
+			title: 'Window Row',
+			logo: { src: './src/assets/window-row-light.png' },
+			favicon: '/favicon.png',
+			customCss: ['./src/styles/docs.css'],
+			components: { Footer: './src/components/Footer.astro' },
+			tableOfContents: false,
+			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/timwehrle/WindowRow' }],
+			sidebar: ['docs', 'docs/shortcuts', 'docs/settings'],
 		}),
 	],
 });
