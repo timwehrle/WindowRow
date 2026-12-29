@@ -8,31 +8,7 @@ struct LayoutSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Columns") {
-                Picker("Default width", selection: $useFixedWidth) {
-                    Text("Half screen (50%)").tag(false)
-                    Text("Fixed").tag(true)
-                }
-
-                if useFixedWidth {
-                    LabeledContent("Fixed width") {
-                        HStack(spacing: 8) {
-                            TextField("Width", value: $fixedWidth, format: .number)
-                                .labelsHidden()
-                                .textFieldStyle(.roundedBorder)
-                                .multilineTextAlignment(.trailing)
-                                .monospacedDigit()
-                                .frame(width: 68)
-                            Text("pt")
-                                .foregroundStyle(.secondary)
-                            Stepper("Fixed width", value: $fixedWidth, in: 64 ... 65536, step: 20)
-                                .labelsHidden()
-                        }
-                    }
-                }
-
-                PreferredWidthsField(widths: $draft.preferredWidths)
-            }
+            columns
 
             Section("Spacing") {
                 LabeledContent("Gap between windows") {
@@ -76,6 +52,39 @@ struct LayoutSettingsView: View {
             if useFixedWidth {
                 draft.columnWidth = clampedFixedWidth
             }
+        }
+    }
+
+    private var columns: some View {
+        Section("Columns") {
+            Picker("Default width", selection: $useFixedWidth) {
+                Text("Half screen (50%)").tag(false)
+                Text("Fixed").tag(true)
+            }
+
+            if useFixedWidth {
+                LabeledContent("Fixed width") {
+                    HStack(spacing: 8) {
+                        TextField("Width", value: $fixedWidth, format: .number)
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .frame(width: 68)
+                        Text("pt")
+                            .foregroundStyle(.secondary)
+                        Stepper("Fixed width", value: $fixedWidth, in: 64 ... 65536, step: 20)
+                            .labelsHidden()
+                    }
+                }
+            }
+
+            Toggle(isOn: $draft.fillSingleWindow) {
+                Text("Expand single window")
+                Text("Automatically fill the available space when only one tiled window is open.")
+            }
+
+            PreferredWidthsField(widths: $draft.preferredWidths)
         }
     }
 

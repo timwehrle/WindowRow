@@ -161,34 +161,64 @@ struct ResizeTransition {
     }
 }
 
-/// Smoothly glides already-placed columns to their new strip positions when
-/// windows open, close, or transition between centered and split layouts.
+/// Offsets from the final column positions. A native drag owns the window
+/// until release, when its actual frame replaces the previous slot.
 struct ColumnShifts {
+    struct Drop {
+        let id: CGWindowID
+        let left: Int
+        let top: Int
+
+        init(id: CGWindowID, frame: CGRect, viewport: CGRect, scroll: Int) {
+            self.id = id
+            left = Int((frame.minX - viewport.minX).rounded()) + scroll
+            top = Int((frame.minY - viewport.minY).rounded())
+        }
+    }
+
     let duration: TimeInterval
     private var slides: [CGWindowID: Slide] = [:]
+    private var vertical: (id: CGWindowID, slide: Slide)?
 
-    var moving: Bool { slides.values.contains(where: \.moving) }
+    var moving: Bool { !slides.isEmpty || vertical != nil }
 
     init?(
         strip: Strip,
         previousOffsets: [CGWindowID: Int],
         now: TimeInterval,
-        scrollDistance: Int = 0
+        scrollDistance: Int = 0,
+        previous: ColumnShifts? = nil,
+        excluding held: CGWindowID? = nil,
+        drop: Drop? = nil
     ) {
         var deltas: [CGWindowID: Int] = [:]
-        for (index, id) in strip.order.enumerated() {
-            guard let old = previousOffsets[id] else { continue }
+        for (index, id) in strip.order.enumerated() where id != held {
+            guard let old = drop?.id == id ? drop?.left : previousOffsets[id] else { continue }
 
             let delta = old - strip.leftEdge(at: index, scrollOffset: 0)
             guard delta != 0 else { continue }
 
             deltas[id] = delta
         }
-        guard !deltas.isEmpty else { return nil }
 
-        let distance = max(scrollDistance, deltas.values.map(abs).max() ?? 0)
+        if let drop, drop.top != 0 {
+            vertical = (drop.id, Slide(at: drop.top))
+        } else if drop == nil, let active = previous?.vertical, active.id != held,
+                  previousOffsets[active.id] != nil, strip.order.contains(active.id)
+        {
+            vertical = active
+        }
+        guard !deltas.isEmpty || vertical != nil else { return nil }
+
+        let distance = max(scrollDistance, deltas.values.map(abs).max() ?? 0, abs(vertical?.slide.position ?? 0))
         duration = Slide.duration(for: distance)
+        vertical?.slide.aim(at: 0, now: now, animated: true, duration: duration)
         for (id, delta) in deltas {
+            // Repeated drag scans in the same slot must not restart easing.
+            if let active = previous?.slides[id], active.position == delta, id != drop?.id {
+                slides[id] = active
+                continue
+            }
             var slide = Slide(at: delta)
             slide.aim(at: 0, now: now, animated: true, duration: duration)
             slides[id] = slide
@@ -199,13 +229,25 @@ struct ColumnShifts {
         slides[id]?.position ?? 0
     }
 
+    func verticalOffset(for id: CGWindowID) -> Int {
+        guard let vertical, vertical.id == id else { return 0 }
+
+        return vertical.slide.position
+    }
+
     mutating func advance(to time: TimeInterval, frameStart: TimeInterval, animated: Bool) {
+        guard animated else {
+            slides.removeAll()
+            vertical = nil
+            return
+        }
+
+        vertical?.slide.advance(to: time, frameStart: frameStart)
+
+        if vertical?.slide.moving == false { vertical = nil }
+
         for id in Array(slides.keys) {
-            if animated {
-                slides[id]?.advance(to: time, frameStart: frameStart)
-            } else {
-                slides[id] = Slide(at: 0)
-            }
+            slides[id]?.advance(to: time, frameStart: frameStart)
 
             if slides[id]?.moving == false {
                 slides[id] = nil

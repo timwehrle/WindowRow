@@ -51,16 +51,20 @@ struct SpaceTransition: Equatable, Sendable {
 @MainActor
 @Observable
 final class StripIndicator {
+    static let imageSize = NSSize(width: 32, height: 18)
+
     private(set) var stack: NSImage?
+    @ObservationIgnored var logo: NSImage?
     private(set) var space: SpaceInfo?
     @ObservationIgnored private var lastPresentation: StripPresentation?
+    @ObservationIgnored private var needsIcons = false
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private var started = 0.0
     @ObservationIgnored private var animation: Animation?
 
     private enum Animation {
         case focus(IconRow)
-        case space(outgoing: NSImage?, incoming: NSImage?, transition: SpaceTransition)
+        case space(outgoing: NSImage, incoming: NSImage, transition: SpaceTransition)
 
         var duration: TimeInterval {
             switch self {
@@ -74,16 +78,41 @@ final class StripIndicator {
     @ObservationIgnored private var row = IconRow(apps: [], focused: 0)
     @ObservationIgnored private var destination = IconRow(apps: [], focused: 0)
 
+    private let bundleID: (pid_t) -> String?
+    private let loadIcon: @MainActor (String) -> NSImage?
+
+    init(
+        bundleID: @escaping (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier },
+        loadIcon: @escaping @MainActor (String) -> NSImage? = StripIndicator.applicationIcon
+    ) {
+        self.bundleID = bundleID
+        self.loadIcon = loadIcon
+    }
+
+    private static func applicationIcon(_ id: String) -> NSImage? {
+        if let icon = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.icon {
+            return icon
+        }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+
+        return NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
+    }
+
+    func retryMissingIcons() {
+        if needsIcons, let lastPresentation { refresh(lastPresentation) }
+    }
+
     func refresh(_ presentation: StripPresentation, switching: Bool = false) {
-        guard presentation != lastPresentation else { return }
+        guard presentation != lastPresentation || needsIcons else { return }
 
         let previousSpace = space
-        let changingSpace = lastPresentation != nil && (switching || lastPresentation?.key != presentation.key)
+        let hasPrevious = lastPresentation != nil
+        let changingSpace = hasPrevious && (switching || lastPresentation?.key != presentation.key)
         let transition = SpaceTransition(from: previousSpace, to: presentation.space)
         space = presentation.space
         let (next, resolved, loadedNewIcon) = resolveRow(from: presentation)
-        // Retry incomplete lookups on the next poll, including missing images.
-        lastPresentation = resolved ? presentation : nil
+        lastPresentation = presentation
+        needsIcons = !resolved
         let spaceChanged = changingSpace && previousSpace?.id != presentation.space?.id
         guard next != destination || spaceChanged else {
             if loadedNewIcon { finish() }
@@ -97,7 +126,7 @@ final class StripIndicator {
         }
         stopAnimation()
         destination = next
-        guard let screen = NSScreen.main,
+        guard hasPrevious, let screen = NSScreen.main,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         else {
             finish()
@@ -105,20 +134,16 @@ final class StripIndicator {
         }
 
         if changingSpace || interruptedSpace {
-            let incoming = image(for: next)
-            guard stack != nil || incoming != nil else {
+            guard let outgoing = stack ?? logo, let incoming = image(for: next) ?? logo else {
                 finish()
                 return
             }
 
-            startAnimation(.space(outgoing: stack, incoming: incoming, transition: transition), on: screen)
-        } else {
-            guard stack != nil, !next.positions.isEmpty else {
-                finish()
-                return
-            }
-
+            startAnimation(.space(outgoing: outgoing, incoming: incoming, transition: transition), on: screen)
+        } else if stack != nil, !next.positions.isEmpty {
             startAnimation(.focus(row), on: screen)
+        } else {
+            finish()
         }
     }
 
@@ -128,7 +153,7 @@ final class StripIndicator {
         let next = presentation.row { pid in
             if let bundle = bundles[pid] { return bundle }
 
-            guard let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else {
+            guard let bundle = bundleID(pid) else {
                 resolved = false
                 return nil
             }
@@ -138,10 +163,8 @@ final class StripIndicator {
         }
         let missing = next.positions.keys.filter { icons[$0] == nil }
         for id in missing {
-            if let icon = NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.icon {
+            if let icon = loadIcon(id) {
                 icons[id] = icon
-            } else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-                icons[id] = NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
             } else {
                 resolved = false
             }
@@ -161,7 +184,11 @@ final class StripIndicator {
     @objc private func tick(_ sender: CADisplayLink) {
         guard sender === link, let animation else { return }
 
-        let progress = min(1, max(0, (sender.targetTimestamp - started) / animation.duration))
+        advance(to: min(1, max(0, (sender.targetTimestamp - started) / animation.duration)))
+    }
+
+    func advance(to progress: Double) {
+        guard let animation else { return }
         guard progress < 1 else {
             finish()
             return
@@ -177,24 +204,18 @@ final class StripIndicator {
     }
 
     private static func blend(
-        outgoing: NSImage?,
-        incoming: NSImage?,
+        outgoing: NSImage,
+        incoming: NSImage,
         transition: SpaceTransition,
         progress: Double
     ) -> NSImage {
-        let size = NSSize(width: 32, height: 18)
-        return NSImage(size: size, flipped: false) { rect in
+        NSImage(size: imageSize, flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
 
             context.interpolationQuality = .high
 
-            if let outgoing {
-                draw(outgoing, layer: transition.outgoing(at: progress), in: rect, context: context)
-            }
-
-            if let incoming {
-                draw(incoming, layer: transition.incoming(at: progress), in: rect, context: context)
-            }
+            draw(outgoing, layer: transition.outgoing(at: progress), in: rect, context: context)
+            draw(incoming, layer: transition.incoming(at: progress), in: rect, context: context)
             return true
         }
     }
@@ -210,7 +231,9 @@ final class StripIndicator {
         let feather = min(1, abs(layer.offsetX) / 4)
         context.saveGState()
 
-        if feather > 0.01 {
+        let isolated = feather > 0.01 || image.isTemplate
+
+        if isolated {
             context.beginTransparencyLayer(in: rect, auxiliaryInfo: nil)
         }
 
@@ -219,12 +242,18 @@ final class StripIndicator {
         context.scaleBy(x: layer.scale, y: layer.scale)
         context.translateBy(x: -rect.midX, y: -rect.midY)
         image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: layer.opacity)
+        // Composited frames are full color, so tint only the template layer.
+        if image.isTemplate {
+            NSColor.labelColor.setFill()
+            rect.fill(using: .sourceIn)
+        }
         context.restoreGState()
 
         if feather > 0.01 {
             applyEdgeFeather(in: rect, strength: feather, context: context)
-            context.endTransparencyLayer()
         }
+
+        if isolated { context.endTransparencyLayer() }
         context.restoreGState()
     }
 
@@ -272,6 +301,7 @@ final class StripIndicator {
 
     func clear() {
         lastPresentation = nil
+        needsIcons = false
         space = nil
         destination = IconRow(apps: [], focused: 0)
         icons.removeAll()
@@ -286,7 +316,7 @@ final class StripIndicator {
 
         // MenuBarExtra accepts one image. Keep its width stable as icons move
         // through the center, drawing the nearest icon last.
-        return NSImage(size: NSSize(width: 32, height: 18), flipped: false) { _ in
+        return NSImage(size: Self.imageSize, flipped: false) { _ in
             for (icon, position) in items {
                 let distance = abs(position)
                 guard distance < 2 else { continue }

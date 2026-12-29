@@ -116,6 +116,7 @@ struct Settings: Equatable, Sendable {
     var gap = 12
     var columnWidth: Int?
     var preferredWidths = [33, 50, 66, 100]
+    var fillSingleWindow = false
     var freeScrolling = false
     var scrollModifier = ScrollModifier.option
 
@@ -125,6 +126,7 @@ struct Settings: Equatable, Sendable {
             || gap != previous.gap
             || columnWidth != previous.columnWidth
             || preferredWidths != previous.preferredWidths
+            || fillSingleWindow != previous.fillSingleWindow
             || freeScrolling != previous.freeScrolling
     }
 
@@ -179,6 +181,7 @@ struct Settings: Equatable, Sendable {
 
         [layout]
         column_width = \(widthValue)
+        fill_single_window = \(fillSingleWindow)
         preferred_widths = \(preferredWidths)
         gap = \(gap)
         padding = \(padding)
@@ -282,6 +285,12 @@ struct Settings: Equatable, Sendable {
         return String(text.dropFirst().dropLast())
     }
 
+    private static func parseBool(_ value: String, error: InvalidSetting) throws -> Bool {
+        guard let enabled = Bool(value) else { throw error }
+
+        return enabled
+    }
+
     private mutating func set(_ key: String, value: String, error: InvalidSetting) throws {
         if key == "layout.column_width", value == "\"50%\"" || value == "'50%'" {
             return
@@ -295,10 +304,13 @@ struct Settings: Equatable, Sendable {
             return
         }
 
-        if key == "layout.free_scrolling" {
-            guard let enabled = Bool(value) else { throw error }
+        if key == "layout.fill_single_window" {
+            fillSingleWindow = try Self.parseBool(value, error: error)
+            return
+        }
 
-            freeScrolling = enabled
+        if key == "layout.free_scrolling" {
+            freeScrolling = try Self.parseBool(value, error: error)
             return
         }
 

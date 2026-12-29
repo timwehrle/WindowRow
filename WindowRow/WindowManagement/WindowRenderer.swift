@@ -113,6 +113,7 @@ struct WindowRenderer {
             } else {
                 screen.frame(offset: left, width: strip.width(of: id))
             }
+            frame.origin.y += CGFloat(shifts?.verticalOffset(for: id) ?? 0)
             // Keep parking and offsets based on the accepted size. Placement
             // controls when to probe for a relaxed application constraint.
             if !animationFrame, transition?.id != id {

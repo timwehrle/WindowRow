@@ -8,6 +8,8 @@ struct Strip {
     // Keep its slot without reserving screen space or making it a navigation target.
     private var slots: [CGWindowID] = []
     private var manualScroll = false
+    private var singleWindow: CGWindowID?
+    private var autoFill = false
     private var defaultStep = 0
     private var defaultWidth = 0
     private var widths: [CGWindowID: Int] = [:]
@@ -107,7 +109,9 @@ struct Strip {
     }
 
     func requestedWidth(of id: CGWindowID) -> Int {
-        preferences[id]?.points(viewport: viewport, gap: gap) ?? defaultWidth
+        if autoFill, id == singleWindow { return viewport }
+
+        return preferences[id]?.points(viewport: viewport, gap: gap) ?? defaultWidth
     }
 
     mutating func cycleWidth(of id: CGWindowID, increasing: Bool, settings: Settings) {
@@ -120,6 +124,7 @@ struct Strip {
             : choices.last { $0.points(viewport: viewport, gap: gap) < current } ?? choices.last
         guard let next else { return }
 
+        autoFill = false
         preferences[id] = next
         widths[id] = requestedWidth(of: id)
         manualScroll = false
@@ -239,6 +244,14 @@ struct Strip {
         adoptWidths: Bool = false,
         initialWidth: (CGWindowID) -> Int? = { _ in nil }
     ) -> Int? {
+        // A manual resize overrides automatic fill until the next single-window layout.
+        let sole = settings.fillSingleWindow && order.count == 1 ? order.first : nil
+
+        if sole != singleWindow {
+            singleWindow = sole
+            autoFill = sole != nil
+        }
+
         let column = settings.columnWidth ?? max(64, (viewport - settings.gap) / 2)
         let step = column + settings.gap
         let changed = step != defaultStep || self.viewport != viewport || gap != settings.gap
@@ -257,6 +270,8 @@ struct Strip {
                       let preset = matchingPreset(for: current, choices: settings.preferredWidths)
                 else { continue }
 
+                // A previous session may have filled this window automatically.
+                if autoFill, preset.points(viewport: viewport, gap: gap) == viewport { continue }
                 preferences[id] = preset
             }
         }
@@ -266,7 +281,7 @@ struct Strip {
 
             if let accepted = constrainedWidth(id, requested) {
                 widths[id] = accepted
-            } else if preferences[id] != nil {
+            } else if autoFill || preferences[id] != nil {
                 widths[id] = requested
             }
         }
@@ -290,6 +305,7 @@ struct Strip {
     private mutating func adjustWidths(_ resize: Resize, neighbor: CGWindowID?) {
         guard order.contains(resize.id) else { return }
 
+        autoFill = false
         let requested = min(viewport, max(64, resize.width))
         guard let neighbor else {
             setFixedWidth(requested, for: resize.id)
@@ -356,13 +372,16 @@ extension Strip {
     mutating func toggleFullWidth(of id: CGWindowID) {
         guard order.contains(id) else { return }
 
+        let wasAutoFilled = autoFill
+        autoFill = false
+
         if requestedWidth(of: id) >= viewport {
             if let restored = previousWidths.removeValue(forKey: id) {
                 preferences[id] = restored
             } else {
                 preferences[id] = nil
             }
-        } else {
+        } else if !wasAutoFilled {
             if let current = preferences[id] {
                 previousWidths[id] = current
             } else {

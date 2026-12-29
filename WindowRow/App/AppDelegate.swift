@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var accessCheck: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        manager.indicator.logo = WindowRowApp.logo
         NotificationCenter.default.addObserver(
             self, selector: #selector(activated), name: .windowFocusChanged, object: nil
         )

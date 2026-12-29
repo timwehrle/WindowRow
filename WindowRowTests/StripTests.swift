@@ -518,3 +518,63 @@ private extension Strip {
         #expect(strip.width(of: 3) == 500)
     }
 }
+
+@Test func `automatic fill temporarily covers the preferred width while a neighbor is hidden`() throws {
+    let settings = try Settings.parse("[layout]\nfill_single_window = true")
+    #expect(settings.changesLayout(from: Settings()))
+    var strip = Strip()
+    strip.arrange([1, 2], focused: 1, viewport: 1012, settings: settings)
+    strip.cycleWidth(of: 1, increasing: true, settings: settings)
+    let preferred = strip.width(of: 1)
+    #expect(preferred == 671)
+
+    strip.arrange([1], focused: 1, viewport: 1012, settings: settings, retainMissing: { $0 == 2 })
+    #expect(strip.width(of: 1) == 1012)
+    #expect(strip.positions == [1: 0])
+    strip.arrange([2, 1], focused: 1, viewport: 1012, settings: settings)
+    #expect(strip.width(of: 1) == preferred)
+    #expect(strip.order == [1, 2])
+}
+
+@Test func `a lone window respects app limits and does not adopt automatic fill on launch`() {
+    var settings = Settings()
+    settings.fillSingleWindow = true
+    var strip = Strip()
+    strip.arrange(
+        [1], focused: 1, viewport: 1012, settings: settings,
+        constrainedWidth: { _, width in min(740, width) }, initialWidth: { _ in 1012 }
+    )
+    #expect(strip.requestedWidth(of: 1) == 1012)
+    #expect(strip.width(of: 1) == 740)
+    #expect(strip.positions == [1: 136])
+    settings.fillSingleWindow = false
+    strip.arrange([1], focused: 1, viewport: 1012, settings: settings)
+    #expect(strip.width(of: 1) == 500)
+}
+
+@Test func `explicit resizing overrides fill across polls until the window is alone again`() {
+    var settings = Settings()
+    settings.fillSingleWindow = true
+    var strip = Strip()
+    strip.arrange([1], focused: 1, viewport: 1012, settings: settings)
+    strip.toggleFullWidth(of: 1)
+    strip.arrange([1], focused: 1, viewport: 1012, settings: settings)
+    #expect(strip.width(of: 1) == 500)
+    strip.arrange([1, 2], focused: 1, viewport: 1012, settings: settings)
+    strip.arrange([1], focused: 1, viewport: 1012, settings: settings)
+    #expect(strip.width(of: 1) == 1012)
+    strip.cycleWidth(of: 1, increasing: false, settings: settings)
+    strip.arrange([1], focused: 1, viewport: 1012, settings: settings)
+    #expect(strip.width(of: 1) == 671)
+    strip.arrange([2], focused: 2, viewport: 1012, settings: settings)
+    #expect(strip.width(of: 2) == 1012)
+    strip.arrange(
+        [2],
+        focused: 2,
+        viewport: 1012,
+        settings: settings,
+        resize: .init(id: 2, edge: .right, width: 650)
+    )
+    strip.arrange([2], focused: 2, viewport: 1012, settings: settings)
+    #expect(strip.width(of: 2) == 650)
+}

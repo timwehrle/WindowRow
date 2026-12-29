@@ -10,6 +10,7 @@ import Testing
     custom.padding = 8
     custom.gap = 16
     custom.columnWidth = 720
+    custom.fillSingleWindow = true
     custom.freeScrolling = true
     custom.scrollModifier = .command
     custom.preferredWidths = [25, 50, 100]
@@ -60,6 +61,7 @@ import Testing
     for invalid in [
         "poll_interval_ms = 0",
         "layout.gap = -1",
+        "layout.fill_single_window = 1",
         "[layout]\npadding = 129",
         "layout.column_width = 63",
         "layout.gpa = 10",

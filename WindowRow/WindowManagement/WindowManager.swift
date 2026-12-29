@@ -178,6 +178,8 @@ final class WindowManager {
                 } catch { return }
                 guard let self, !Task.isCancelled else { return }
 
+                // An unchanged desktop can skip the scan even while an app is still launching.
+                if !switchingSpace { indicator.retryMissingIcons() }
                 refreshIfIdle()
             }
         }

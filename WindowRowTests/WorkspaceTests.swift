@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Foundation
 import Testing
 
@@ -180,4 +180,74 @@ private let desktopSpaces = DisplaySpaces(
     let active = try #require(spaces.active[display])
     #expect(active.id != 0)
     #expect(spaces.live.contains(active.id))
+}
+
+@MainActor
+@Test func `empty Spaces animate the logo in both directions and never replay a pending lookup`() throws {
+    var strip = Strip()
+    strip.arrange([1, 2], focused: 1, viewport: 800, settings: Settings())
+    let apps = StripPresentation(display: 1, spaces: desktopSpaces, strip: strip, owners: [1: 11, 2: 12])
+    let empty = StripPresentation(display: 2, spaces: desktopSpaces, strip: nil, owners: [:])
+    let indicator = StripIndicator(bundleID: { String($0) }, loadIcon: { id in
+        id == "11" ? NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in true } : nil
+    })
+    indicator.refresh(apps)
+    #expect(indicator.stack?.size == StripIndicator.imageSize)
+    let logo = NSImage(size: StripIndicator.imageSize, flipped: false) { rect in
+        NSColor.black.setFill()
+        rect.insetBy(dx: 12, dy: 5).fill()
+        return true
+    }
+    logo.isTemplate = true
+    indicator.logo = logo
+    indicator.refresh(empty, switching: true)
+    let animated = NSScreen.main != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+
+    // The test app is transparent. The logo enters from the right and exits
+    // to the right on the reverse switch, past its resting edge at x = 20.
+    func checkLogo(at progress: Double) throws {
+        indicator.advance(to: progress)
+        let data = try #require(indicator.stack?.tiffRepresentation)
+        let bitmap = try #require(NSBitmapImageRep(data: data))
+        let pixel = try #require(bitmap.colorAt(x: 21 * bitmap.pixelsWide / 32, y: bitmap.pixelsHigh / 2))
+        #expect(pixel.alphaComponent > 0.1)
+    }
+
+    if animated {
+        try checkLogo(at: 0.5)
+    }
+    indicator.advance(to: 1)
+    #expect(indicator.stack == nil)
+    indicator.retryMissingIcons()
+    #expect(indicator.space == empty.space)
+    #expect(indicator.stack == nil)
+    indicator.refresh(apps, switching: true)
+
+    if animated {
+        try checkLogo(at: 0.25)
+    }
+    indicator.advance(to: 1)
+    #expect(indicator.stack != nil)
+    indicator.clear()
+}
+
+@MainActor
+@Test func `a delayed icon on a new Space recovers without a new desktop snapshot`() {
+    var strip = Strip()
+    strip.arrange([1], focused: 1, viewport: 800, settings: Settings())
+    let newSpaces = DisplaySpaces(active: [1: SpaceInfo(id: 30, index: 3, count: 3)], live: [10, 20, 30])
+    let apps = StripPresentation(display: 1, spaces: newSpaces, strip: strip, owners: [1: 11])
+    var lookups = 0
+    let indicator = StripIndicator(bundleID: { String($0) }, loadIcon: { _ in
+        lookups += 1
+        return lookups == 1 ? nil : NSImage(size: NSSize(width: 18, height: 18))
+    })
+    indicator.refresh(StripPresentation(display: 1, spaces: desktopSpaces, strip: nil, owners: [:]))
+    indicator.refresh(apps, switching: true)
+    #expect(indicator.stack == nil)
+    indicator.retryMissingIcons()
+    #expect(indicator.stack != nil)
+    #expect(indicator.space?.id == 30)
+    indicator.retryMissingIcons()
+    #expect(lookups == 2)
 }

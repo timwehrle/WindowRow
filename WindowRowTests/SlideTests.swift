@@ -328,3 +328,83 @@ import Testing
     #expect(!closed.moving)
     #expect(strip.leftEdge(at: 1, scrollOffset: 0) + closed.offset(for: 2) == 512)
 }
+
+@Test func `dragging past a neighbor moves it once while the pointer owns the dragged window`() throws {
+    var strip = Strip()
+    strip.arrange([1, 2], focused: 1, viewport: 1012, settings: Settings(), drag: (1, 800))
+    try #require(strip.order == [2, 1])
+
+    var shifts = try #require(ColumnShifts(
+        strip: strip, previousOffsets: [1: 0, 2: 512], now: 0, excluding: 1
+    ))
+    #expect(shifts.offset(for: 1) == 0)
+    #expect(shifts.offset(for: 2) == 512)
+    let end = shifts.duration
+    shifts.advance(to: 0.05, frameStart: 0, animated: true)
+    let midway = shifts.offset(for: 2)
+    #expect((1 ..< 512).contains(midway))
+
+    // The next mouse sample reports the same slot while the neighbor is moving.
+    var refreshed = try #require(ColumnShifts(
+        strip: strip, previousOffsets: [1: 512, 2: midway], now: 0.05, previous: shifts, excluding: 1
+    ))
+    refreshed.advance(to: end, frameStart: 0.05, animated: true)
+    #expect(!refreshed.moving)
+    #expect(refreshed.offset(for: 2) == 0)
+}
+
+@Test func `a drop glides from the released frame on a scrolled display`() throws {
+    var strip = Strip()
+    strip.arrange([1, 2, 3], focused: 3, viewport: 1012, settings: Settings())
+    let viewport = CGRect(x: -1200, y: 44, width: 1012, height: 900)
+    let released = CGRect(x: -800, y: 124, width: 500, height: 900)
+    let drop = ColumnShifts.Drop(id: 3, frame: released, viewport: viewport, scroll: strip.scroll)
+    var shifts = try #require(ColumnShifts(strip: strip, previousOffsets: [3: 1024], now: 0, drop: drop))
+    let left = strip.leftEdge(at: 2, scrollOffset: strip.scroll)
+    #expect(viewport.minX + CGFloat(left + shifts.offset(for: 3)) == released.minX)
+    #expect(viewport.minY + CGFloat(shifts.verticalOffset(for: 3)) == released.minY)
+    #expect(shifts.verticalOffset(for: 2) == 0)
+    let half = shifts.duration / 2
+    shifts.advance(to: half, frameStart: 0, animated: true)
+    #expect((-111 ..< 0).contains(shifts.offset(for: 3)))
+    #expect((1 ..< 80).contains(shifts.verticalOffset(for: 3)))
+    shifts.advance(to: shifts.duration, frameStart: half, animated: true)
+    #expect(!shifts.moving)
+    #expect(shifts.offset(for: 3) == 0)
+    #expect(shifts.verticalOffset(for: 3) == 0)
+}
+
+@Test func `vertical drops animate without reordering and respect reduce motion`() throws {
+    var strip = Strip()
+    strip.arrange([1], focused: 1, viewport: 1012, settings: Settings())
+    let viewport = CGRect(x: 12, y: 44, width: 1012, height: 900)
+    let released = CGRect(x: 268, y: 30, width: 500, height: 900)
+    let drop = ColumnShifts.Drop(id: 1, frame: released, viewport: viewport, scroll: 0)
+    var shifts = try #require(ColumnShifts(strip: strip, previousOffsets: [:], now: 0, drop: drop))
+    #expect(shifts.moving)
+    #expect(shifts.offset(for: 1) == 0)
+    #expect(shifts.verticalOffset(for: 1) == -14)
+    shifts.advance(to: 0.01, frameStart: 0, animated: false)
+    #expect(!shifts.moving)
+    #expect(shifts.verticalOffset(for: 1) == 0)
+}
+
+@Test func `reversing a drag retargets the neighbor from its current position`() throws {
+    var strip = Strip()
+    let settings = Settings()
+    strip.arrange([1, 2], focused: 1, viewport: 1012, settings: settings, drag: (1, 800))
+    var forward = try #require(ColumnShifts(
+        strip: strip, previousOffsets: [1: 0, 2: 512], now: 0, excluding: 1
+    ))
+    forward.advance(to: 0.08, frameStart: 0, animated: true)
+    let current = forward.offset(for: 2)
+    strip.arrange([1, 2], focused: 1, viewport: 1012, settings: settings, drag: (1, 100))
+    try #require(strip.order == [1, 2])
+    var reverse = try #require(ColumnShifts(
+        strip: strip, previousOffsets: [1: 512, 2: current], now: 0.08, previous: forward, excluding: 1
+    ))
+    let target = strip.leftEdge(at: 1, scrollOffset: 0)
+    #expect(target + reverse.offset(for: 2) == current)
+    reverse.advance(to: 0.12, frameStart: 0.08, animated: true)
+    #expect((current + 1 ..< target).contains(target + reverse.offset(for: 2)))
+}

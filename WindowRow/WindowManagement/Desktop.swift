@@ -13,6 +13,7 @@ actor Desktop {
     private var floating = FloatingWindows()
     private var spaces = DisplaySpaces.empty
     private var existingWindows: Set<CGWindowID> = []
+    private var heldWindow: CGWindowID?
     private var lastMove: TimeInterval?
     private var groups: [CGDirectDisplayID: [CGWindowID]] = [:]
     private var screens: [CGDirectDisplayID: DisplayArea] = [:]
@@ -49,7 +50,7 @@ actor Desktop {
     }
 
     private func settledFocusRing() -> FocusRing? {
-        guard motionDisplay == nil, let id = focusedWindow else { return nil }
+        guard heldWindow == nil, motionDisplay == nil, let id = focusedWindow else { return nil }
 
         renderer.confirmResize(id) { currentWindowFrame(id) }
         guard let placement = renderer.placements[id],
@@ -183,19 +184,11 @@ actor Desktop {
         strips[key] = strip
         let now = CACurrentMediaTime()
         transitions.removeValue(forKey: display)
-        shifts.removeValue(forKey: display)
-
-        if !previousOffsets.isEmpty,
-           let columnShifts = ColumnShifts(
-               strip: strip, previousOffsets: previousOffsets, now: now,
-               scrollDistance: abs(strip.scroll - slide.position)
-           )
-        {
-            shifts[display] = columnShifts
-            slide.aim(at: strip.scroll, now: now, animated: true, duration: columnShifts.duration)
-        } else {
-            slide.aim(at: strip.scroll, now: now, animated: animated)
-        }
+        shifts[display] = ColumnShifts(
+            strip: strip, previousOffsets: previousOffsets, now: now,
+            scrollDistance: abs(strip.scroll - slide.position)
+        )
+        slide.aim(at: strip.scroll, now: now, animated: animated, duration: shifts[display]?.duration)
         slides[display] = slide
         render(display, offset: slide.position, animationFrame: true)
         return true
@@ -410,7 +403,8 @@ extension Desktop {
         let tiledDrag = context.drag.map { isTiled($0.id) } == true
         let moving = tiledDrag ? context.moving : nil
         let resize = tiledDrag ? context.resize : nil
-        let animateLayout = request.animated && !request.switching && moving == nil
+        heldWindow = context.drag?.held == true ? moving : nil
+        let animateLayout = request.animated && !request.switching
         for display in request.screens.keys {
             layout(
                 display,
@@ -418,14 +412,16 @@ extension Desktop {
                 focused: focusedWindow,
                 moving: moving,
                 resize: resize,
-                held: context.drag?.held == true,
                 animated: animateLayout && !switchedDisplays.contains(display)
             )
         }
         let target = settleFocus(on: request.scrolled, current: scan.focus.window())
         let activeDisplay = focusedDisplay ?? request.fallback
         let verifyingResize = groups.values.joined().contains { renderer.placements[$0]?.needsSizeCheck == true }
-        lastIdleSignature = !verifyingResize && context.drag == nil
+        // A newly active Space can report its windows before AX exposes them.
+        // Confirm once more on the next poll even if the visible frames stay unchanged.
+        lastIdleSignature = switchedDisplays.isEmpty && !request.switching
+            && !verifyingResize && context.drag == nil
             && motionDisplay == nil && !renderer.recovery.hasPending
             ? context.idleSignature
             : nil
@@ -531,7 +527,6 @@ private extension Desktop {
         moving: CGWindowID? = nil,
         resize: Strip.Resize? = nil,
         preset: CGWindowID? = nil,
-        held: Bool = false,
         animated: Bool
     ) {
         guard let screen = screens[display] else { return }
@@ -561,7 +556,6 @@ private extension Desktop {
         var slide = slides[display] ?? Slide(at: strip.scroll)
         let now = CACurrentMediaTime()
         let previous = transitions.removeValue(forKey: display)
-        shifts.removeValue(forKey: display)
         let presetStart = animated ? preset.flatMap { renderer.targetFrame($0) }.map { Int($0.width.rounded()) } : nil
         let sharedDuration: TimeInterval? = if let preset, let presetStart {
             Slide.duration(for: max(abs(strip.scroll - slide.position), abs(strip.width(of: preset) - presetStart)))
@@ -569,17 +563,21 @@ private extension Desktop {
             nil
         }
 
-        if !previousOffsets.isEmpty,
-           let columnShifts = ColumnShifts(
-               strip: strip, previousOffsets: previousOffsets, now: now,
-               scrollDistance: abs(strip.scroll - slide.position)
-           )
-        {
-            shifts[display] = columnShifts
-            slide.aim(at: strip.scroll, now: now, animated: true, duration: columnShifts.duration)
-        } else {
-            slide.aim(at: strip.scroll, now: now, animated: animated && resize == nil, duration: sharedDuration)
+        let drop = moving.flatMap { id -> ColumnShifts.Drop? in
+            guard animated, heldWindow == nil, strip.order.contains(id),
+                  let frame = renderer.placements[id]?.frame else { return nil }
+
+            return ColumnShifts.Drop(id: id, frame: frame, viewport: area, scroll: slide.position)
         }
+        shifts[display] = ColumnShifts(
+            strip: strip, previousOffsets: previousOffsets, now: now,
+            scrollDistance: abs(strip.scroll - slide.position), previous: shifts[display],
+            excluding: heldWindow, drop: drop
+        )
+        slide.aim(
+            at: strip.scroll, now: now, animated: animated && resize == nil,
+            duration: shifts[display]?.duration ?? sharedDuration
+        )
         slides[display] = slide
 
         if let preset, let presetStart {
@@ -593,7 +591,7 @@ private extension Desktop {
             }
         }
         render(
-            display, offset: slide.position, excluding: held ? moving : nil,
+            display, offset: slide.position,
             animationFrame: preset != nil && (animated || renderer.busy), applySizes: preset != nil
         )
     }
@@ -627,14 +625,13 @@ private extension Desktop {
     func render(
         _ display: CGDirectDisplayID,
         offset: Int,
-        excluding: CGWindowID? = nil,
         animationFrame: Bool = false, applySizes: Bool = false
     ) {
         guard let screen = screens[display], let strip = strips[spaceKey(for: display)] else { return }
 
         renderer.render(
             strip, on: screen, offset: offset, transition: transitions[display],
-            shifts: shifts[display], excluding: excluding, animationFrame: animationFrame, applySizes: applySizes
+            shifts: shifts[display], excluding: heldWindow, animationFrame: animationFrame, applySizes: applySizes
         )
     }
 }

@@ -65,7 +65,7 @@ struct SettingsView: View {
         case .applications: 440
         case .focus: 470
         case .general: 390
-        case .layout: 440
+        case .layout: 530
         case .shortcuts: 540
         }
     }
