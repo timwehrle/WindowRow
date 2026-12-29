@@ -10,8 +10,11 @@ actor Desktop {
     var strips: [SpaceKey: Strip] = [:]
     var renderer = WindowRenderer()
     var eligibleWindows: [CGWindowID: pid_t] = [:]
+    var spaces = DisplaySpaces.empty
+    var recheckAt: TimeInterval = .infinity
+    var recheckAttempts = 0
+    var recheckContext: RecheckContext?
     private var floating = FloatingWindows()
-    private var spaces = DisplaySpaces.empty
     private var existingWindows: Set<CGWindowID> = []
     private var heldWindow: CGWindowID?
     private var lastMove: TimeInterval?
@@ -25,7 +28,7 @@ actor Desktop {
     private var lastIdleSignature: IdleSignature?
 
     private struct IdleSignature: Equatable {
-        let spaces: [CGDirectDisplayID: SpaceInfo]
+        let spaces: DisplaySpaces
         let bounds: [CGWindowID: CGRect]
         let owners: [CGWindowID: pid_t]
         let existing: Set<CGWindowID>
@@ -34,11 +37,14 @@ actor Desktop {
         let settings: Settings
     }
 
-    private var motionDisplay: CGDirectDisplayID? {
+    private var animatingDisplay: CGDirectDisplayID? {
         transitions.keys.first
             ?? shifts.first { $0.value.moving }?.key
             ?? slides.first { $0.value.moving }?.key
-            ?? (renderer.busy ? screens.keys.first : nil)
+    }
+
+    private var motionDisplay: CGDirectDisplayID? {
+        animatingDisplay ?? (renderer.busy ? screens.keys.first : nil)
     }
 
     private var focusedDisplay: CGDirectDisplayID? {
@@ -50,7 +56,8 @@ actor Desktop {
     }
 
     private func settledFocusRing() -> FocusRing? {
-        guard heldWindow == nil, motionDisplay == nil, let id = focusedWindow else { return nil }
+        guard heldWindow == nil, animatingDisplay == nil, let id = focusedWindow,
+              !renderer.isMoving(id) else { return nil }
 
         renderer.confirmResize(id) { currentWindowFrame(id) }
         guard let placement = renderer.placements[id],
@@ -75,6 +82,38 @@ actor Desktop {
         let presentation: StripPresentation
         let moving: Bool
         let ring: FocusRing?
+    }
+
+    enum FocusUpdate {
+        case focused(Selection)
+        case needsScan
+    }
+
+    /// Lightweight fast path for Cmd+Tab and intra-app focus changes. Queries only
+    /// the frontmost app and slides immediately if its focused window is already tiled.
+    func focusFrontmost(pid: pid_t, animated: Bool) -> FocusUpdate {
+        guard !Task.isCancelled, !screens.isEmpty, heldWindow == nil, transitions.isEmpty else { return .needsScan }
+
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        guard let id = try? app.element(kAXFocusedWindowAttribute)?.windowID(),
+              renderer.owners[id] == pid,
+              let display = groups.first(where: { $0.value.contains(id) })?.key
+        else { return .needsScan }
+
+        let key = spaceKey(for: display)
+        guard strips[key]?.order.contains(id) == true else { return .needsScan }
+
+        if id != focusedWindow || slides[display]?.moving == true {
+            lastIdleSignature = nil
+            renderer.collectFrames()
+            _ = focusWindow(id, on: display, key: key, animated: animated)
+            renderer.submitFrames()
+        }
+        return .focused(Selection(
+            display: display, target: nil, presentation: presentation(on: display),
+            moving: motionDisplay != nil, ring: settledFocusRing()
+        ))
     }
 
     func perform(
@@ -265,16 +304,6 @@ actor Desktop {
         return (motionDisplay != nil, settledFocusRing())
     }
 
-    private func windowInventory() -> WindowInventory? {
-        guard !Task.isCancelled,
-              let snapshot = CGWindowListCopyWindowInfo(
-                  [.optionAll, .excludeDesktopElements], kCGNullWindowID
-              ) as? [[String: Any]]
-        else { return nil }
-
-        return WindowInventory(snapshot)
-    }
-
     private func movingWindow(for drag: Drag?, in bounds: [CGWindowID: CGRect]) -> CGWindowID? {
         // A resize or selection isn't a move. Keep tracking a drag that returns to its starting point.
         guard let drag, let frame = bounds[drag.id],
@@ -289,6 +318,7 @@ actor Desktop {
 
 extension Desktop {
     enum ScanResult {
+        case missionControl
         case retry(SpaceScan?)
         case ready(Snapshot)
     }
@@ -304,11 +334,10 @@ extension Desktop {
         let screens: [CGDirectDisplayID: DisplayArea]
         let frontmost: pid_t?
         let fallback: CGDirectDisplayID
-        let switching: Bool
+        let reason: ScanReason
         let settings: Settings
         let drag: Drag?
         let scrolled: CGDirectDisplayID?
-        let toggleFloating: Bool
         let animated: Bool
     }
 
@@ -327,15 +356,18 @@ extension Desktop {
         let displays = Array(screens.keys)
         let currentSpaces = DisplaySpaces.current(for: displays)
         guard currentSpaces.isComplete(comparedTo: spaces, displays: displays),
-              let visible = windowInventory() else { return .retry(nil) }
+              let visible = WindowInventory.current(on: screens) else { return .retry(nil) }
+
+        // Never learn window constraints from scaled Mission Control previews.
+        if visible.hasMissionControlBackdrop { return .missionControl }
 
         // A Space notification can arrive after the mouse-up that triggered the scan.
-        let sameSpaces = displays.allSatisfy { spaces.key(for: $0) == currentSpaces.key(for: $0) }
-        let drag = sameSpaces && !request.switching ? request.drag : nil
+        let sameSpaces = spaces == currentSpaces
+        let drag = sameSpaces && !request.reason.isSwitching ? request.drag : nil
         let moving = movingWindow(for: drag, in: visible.bounds)
 
         let idleSignature = IdleSignature(
-            spaces: currentSpaces.active,
+            spaces: currentSpaces,
             bounds: visible.bounds,
             owners: visible.owners,
             existing: visible.existing,
@@ -393,18 +425,20 @@ extension Desktop {
         previous: SpaceScan?,
         signature: IdleSignature
     ) -> Bool {
-        !request.toggleFloating && drag == nil && request.scrolled == nil && !request.switching && previous == nil
+        // Focus and AX window lists can change without any WindowServer geometry change.
+        request.reason.isPoll && drag == nil && request.scrolled == nil && previous == nil
             && motionDisplay == nil && !renderer.recovery.hasPending && signature == lastIdleSignature
+            && CACurrentMediaTime() < recheckAt
     }
 
     private func applyScan(_ scan: Scan, context: ScanApplyContext) -> Snapshot {
         let request = context.request
+        let spacesChanged = spaces != context.spaces
         let switchedDisplays = commit(scan, visible: context.visible, spaces: context.spaces, request: request)
         let tiledDrag = context.drag.map { isTiled($0.id) } == true
         let moving = tiledDrag ? context.moving : nil
         let resize = tiledDrag ? context.resize : nil
         heldWindow = context.drag?.held == true ? moving : nil
-        let animateLayout = request.animated && !request.switching
         for display in request.screens.keys {
             layout(
                 display,
@@ -412,15 +446,21 @@ extension Desktop {
                 focused: focusedWindow,
                 moving: moving,
                 resize: resize,
-                animated: animateLayout && !switchedDisplays.contains(display)
+                revealFocus: request.reason.isSwitching,
+                switched: switchedDisplays.contains(display),
+                animated: request.animated
             )
         }
         let target = settleFocus(on: request.scrolled, current: scan.focus.window())
         let activeDisplay = focusedDisplay ?? request.fallback
         let verifyingResize = groups.values.joined().contains { renderer.placements[$0]?.needsSizeCheck == true }
+        let needsRecheck = scan.needsRecheck(
+            frontmost: request.frontmost, visible: context.visible.owners, eligible: eligibleWindows
+        )
+        updateRecheck(needsRecheck: needsRecheck, frontmost: request.frontmost, visible: context.visible.owners)
         // A newly active Space can report its windows before AX exposes them.
         // Confirm once more on the next poll even if the visible frames stay unchanged.
-        lastIdleSignature = switchedDisplays.isEmpty && !request.switching
+        lastIdleSignature = !spacesChanged && !request.reason.isSwitching
             && !verifyingResize && context.drag == nil
             && motionDisplay == nil && !renderer.recovery.hasPending
             ? context.idleSignature
@@ -431,31 +471,6 @@ extension Desktop {
             target: target,
             ring: context.drag?.held == true ? nil : settledFocusRing()
         )
-    }
-
-    private func validate(
-        _ scan: Scan, spaces currentSpaces: DisplaySpaces, frames: [CGWindowID: CGRect],
-        request: ScanRequest, previous: SpaceScan?
-    ) -> ScanResult? {
-        let displays = Array(request.screens.keys)
-        // A Space may change while AX is waiting on another process.
-        guard currentSpaces.active == DisplaySpaces.current(for: displays).active else { return .retry(nil) }
-
-        let sample = SpaceScan(
-            displays: displays, spaces: currentSpaces, groups: scan.groups,
-            frames: frames, screens: request.screens, focus: scan.focus.window(), previous: previous
-        )
-
-        if sample.needsConfirmation(
-            committed: spaces, strips: strips, switching: request.switching,
-            stillAssigned: { id, display in
-                !scan.minimized.contains(id) && currentSpaces.isDefinitelyOnActiveSpace(id, on: display)
-            }
-        ) {
-            return .retry(sample)
-        }
-
-        return nil
     }
 
     private func commit(
@@ -473,9 +488,10 @@ extension Desktop {
         renderer.observe(scan.windows, visible: visible)
         groups = floating.tiledGroups(
             scan.groups, visible: visible, rules: visible.applicationRules(request.settings.applications),
-            toggle: request.toggleFloating ? scan.focus.window() : nil,
+            toggle: request.reason == .toggleFloating ? scan.focus.window() : nil,
             placements: renderer.placements,
-            screens: request.screens
+            screens: request.screens,
+            learnConstraints: !request.reason.isSwitching && switchedDisplays.isEmpty
         )
         let candidate = scan.focus.window(fallback: focusedWindow)
         let focused: CGWindowID? = candidate.flatMap { id in
@@ -528,6 +544,8 @@ private extension Desktop {
         moving: CGWindowID? = nil,
         resize: Strip.Resize? = nil,
         preset: CGWindowID? = nil,
+        revealFocus: Bool = false,
+        switched: Bool = false,
         animated: Bool
     ) {
         guard let screen = screens[display] else { return }
@@ -538,23 +556,20 @@ private extension Desktop {
         guard area.width >= 64, area.height >= 64 else { return }
 
         let key = spaceKey(for: display)
-        let previousOffsets = animated && preset == nil && resize == nil ? stripOffsets(for: display, key: key) : [:]
+        let previousScroll = strips[key]?.order.isEmpty == false ? strips[key]?.scroll : nil
+        let previousOffsets = animated && !switched && preset == nil && resize == nil
+            ? stripOffsets(for: display, key: key) : [:]
         let visible = orderedWindows(for: display, key: key)
         let target = moving.flatMap { id in renderer.placements[id].map { (id, Int($0.frame.midX - area.minX)) } }
         let strip = strips[key, default: Strip()].arrange(
             visible,
-            focused: focused,
-            viewport: Int(area.width),
-            settings: settings,
-            drag: target,
-            resize: resize,
-            constrainedWidth: { id, requested in
-                renderer.placements[id]?.constrainedWidth(for: requested)
-            },
+            focused: focused, revealFocus: revealFocus,
+            viewport: Int(area.width), settings: settings, drag: target, resize: resize,
+            constrainedWidth: { renderer.placements[$0]?.constrainedWidth(for: $1) },
             initialWidth: { initialWidth(of: $0, in: area) },
             retainMissing: existingWindows.contains
         )
-        var slide = slides[display] ?? Slide(at: strip.scroll)
+        var slide = slides[display] ?? Slide(at: previousScroll ?? strip.scroll)
         let now = CACurrentMediaTime()
         let previous = transitions.removeValue(forKey: display)
         let presetStart = animated ? preset.flatMap { renderer.targetFrame($0) }.map { Int($0.width.rounded()) } : nil
@@ -576,7 +591,7 @@ private extension Desktop {
             excluding: heldWindow, drop: drop
         )
         slide.aim(
-            at: strip.scroll, now: now, animated: animated && resize == nil,
+            at: strip.scroll, now: now, animated: animated && resize == nil && (!switched || previousScroll != nil),
             duration: shifts[display]?.duration ?? sharedDuration
         )
         slides[display] = slide

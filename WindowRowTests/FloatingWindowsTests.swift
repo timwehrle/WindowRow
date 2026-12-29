@@ -101,11 +101,13 @@ private func desktopWindows() -> WindowInventory {
             to: target, now: 0, setSize: { _ in .success }, setPosition: { _ in .success }
         )
         placement.confirmResize { start }
-        #expect(!placement.prefersFloating)
+        #expect(placement.floatingConstraint() == nil)
         placement.observe(accepted)
-        #expect(placement.prefersFloating == (width == 600))
+        let expected: WindowPlacement.FloatingConstraint? = width == 600
+            ? .proportional(Double(600) / Double(900)) : nil
+        #expect(placement.floatingConstraint() == expected)
         placement.observe(target)
-        #expect(!placement.prefersFloating)
+        #expect(placement.floatingConstraint() == nil)
     }
 }
 
@@ -159,4 +161,95 @@ private func desktopWindows() -> WindowInventory {
         placements: placements, screens: [1: fullscreenArea]
     )
     #expect(afterChange[1] == [2])
+}
+
+@Test func `returning from a scaled preview restores tiling without a viewport change`() {
+    let full = CGRect(x: 6, y: 36, width: 2548, height: 1398)
+    let preview = CGRect(x: 240, y: 145, width: 2070, height: 1136)
+    let screen = DisplayArea(bounds: CGRect(x: 0, y: 0, width: 2560, height: 1440), viewport: full)
+    var placement = WindowPlacement(frame: preview)
+    var floating = FloatingWindows()
+    func tiled() -> Bool {
+        floating.tiledGroups(
+            [1: [1]], visible: desktopWindows(), rules: [:], toggle: nil,
+            placements: [1: placement], screens: [1: screen]
+        )[1] == [1]
+    }
+    for step in 1 ... 2 {
+        _ = placement.move(
+            to: full, now: Double(step), setSize: { _ in .success }, setPosition: { _ in .success }
+        )
+        placement.observe(preview)
+    }
+    #expect(!tiled())
+    placement.observe(full)
+    #expect(tiled())
+}
+
+@Test func `automatic floating survives a Space round trip when placements are discarded`() {
+    let bounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let desktop = DisplayArea(bounds: bounds, viewport: CGRect(x: 12, y: 44, width: 1488, height: 850))
+    let small = CGRect(x: 100, y: 100, width: 400, height: 300)
+    let target = CGRect(x: 12, y: 44, width: 738, height: 850)
+    var placement = WindowPlacement(frame: small)
+    for step in 1 ... 2 {
+        _ = placement.move(
+            to: target, now: Double(step), setSize: { _ in .success }, setPosition: { _ in .success }
+        )
+        placement.observe(small)
+    }
+
+    var floating = FloatingWindows()
+    let visible = desktopWindows()
+    let learned = floating.tiledGroups(
+        [1: [1]], visible: visible, rules: [:], toggle: nil,
+        placements: [1: placement], screens: [1: desktop]
+    )
+    #expect(learned[1]?.isEmpty == true)
+
+    // Returning from another Space starts with a fresh placement (no resize history yet).
+    let fresh = WindowPlacement(frame: small)
+    let afterReturn = floating.tiledGroups(
+        [1: [1]], visible: visible, rules: [:], toggle: nil,
+        placements: [1: fresh], screens: [1: desktop]
+    )
+    #expect(afterReturn[1]?.isEmpty == true)
+}
+
+@Test func `proportional floating survives a Space round trip even when filling viewport height`() {
+    let bounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let desktop = DisplayArea(bounds: bounds, viewport: CGRect(x: 12, y: 44, width: 1488, height: 850))
+    let start = CGRect(x: 100, y: 100, width: 425, height: 425)
+    let target = CGRect(x: 12, y: 44, width: 738, height: 850)
+    let accepted = CGRect(x: 12, y: 44, width: 850, height: 850)
+
+    var placement = WindowPlacement(frame: start)
+    _ = placement.move(
+        to: target, now: 0, setSize: { _ in .success }, setPosition: { _ in .success }
+    )
+    placement.observe(accepted)
+
+    var floating = FloatingWindows()
+    let visible = desktopWindows()
+    let learned = floating.tiledGroups(
+        [1: [1]], visible: visible, rules: [:], toggle: nil,
+        placements: [1: placement], screens: [1: desktop]
+    )
+    #expect(learned[1]?.isEmpty == true)
+
+    // Returning from another Space with a fresh full-height placement keeps it floating.
+    let fresh = WindowPlacement(frame: accepted)
+    let afterReturn = floating.tiledGroups(
+        [1: [1]], visible: visible, rules: [:], toggle: nil,
+        placements: [1: fresh], screens: [1: desktop]
+    )
+    #expect(afterReturn[1]?.isEmpty == true)
+
+    // Adopting dimensions that contradict the learned aspect ratio restores tiling.
+    let resized = WindowPlacement(frame: CGRect(x: 12, y: 44, width: 1200, height: 850))
+    let retiled = floating.tiledGroups(
+        [1: [1]], visible: visible, rules: [:], toggle: nil,
+        placements: [1: resized], screens: [1: desktop]
+    )
+    #expect(retiled[1] == [1])
 }

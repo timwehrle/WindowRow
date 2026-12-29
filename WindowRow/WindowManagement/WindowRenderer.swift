@@ -21,6 +21,12 @@ struct WindowRenderer {
 
     var busy: Bool { scheduler.busy }
 
+    func isMoving(_ id: CGWindowID) -> Bool {
+        guard let pid = owners[id] else { return false }
+
+        return scheduler.target(id, pid: pid) != nil
+    }
+
     func targetFrame(_ id: CGWindowID) -> CGRect? {
         guard let pid = owners[id] else { return nil }
 

@@ -469,3 +469,85 @@ private extension FrameScheduler {
     try sample.read { 7 }
     #expect(sample.window(fallback: 42) == 7)
 }
+
+@Test func `missing AX windows and focus recover even when visible bounds stay unchanged`() {
+    var scan = Desktop.Scan()
+    let visible: [CGWindowID: pid_t] = [42: 123, 43: 456]
+    func needsRecheck() -> Bool {
+        scan.needsRecheck(frontmost: 123, visible: visible, eligible: visible)
+    }
+    scan.focus = .observed(42)
+    scan.windows[42] = AXUIElementCreateApplication(123)
+    #expect(needsRecheck())
+    scan.windows[43] = AXUIElementCreateApplication(456)
+    #expect(!needsRecheck())
+    scan.focus = .observed(nil)
+    #expect(needsRecheck())
+    #expect(!scan.needsRecheck(frontmost: 123, visible: [:], eligible: visible))
+}
+
+@Test func `recheck backoff only consumes attempts after scheduled deadlines`() async {
+    let desktop = Desktop()
+    let visible: [CGWindowID: pid_t] = [42: 123]
+
+    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 10)
+    #expect(await desktop.recheckAttempts == 0)
+    #expect(await desktop.recheckAt == 11)
+
+    // Unrelated scans before the deadline must not consume retries or push the deadline back.
+    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 10.2)
+    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 10.9)
+    #expect(await desktop.recheckAttempts == 0)
+    #expect(await desktop.recheckAt == 11)
+
+    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 11)
+    #expect(await desktop.recheckAttempts == 1)
+    #expect(await desktop.recheckAt == 13)
+
+    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 13)
+    #expect(await desktop.recheckAttempts == 2)
+    #expect(await desktop.recheckAt == 17)
+
+    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 17)
+    #expect(await desktop.recheckAttempts == 3)
+    #expect(await desktop.recheckAt == .infinity)
+
+    // Recovery resets the backoff state.
+    await desktop.updateRecheck(needsRecheck: false, frontmost: 123, visible: visible, now: 18)
+    #expect(await desktop.recheckAttempts == 0)
+    #expect(await desktop.recheckAt == .infinity)
+}
+
+@available(macOS 27, *)
+@Test func `only a visible WindowManager backdrop covering a display suspends tiling`() {
+    let bounds = CGRect(x: -1440, y: -200, width: 1440, height: 900)
+    let screens: [CGDirectDisplayID: DisplayArea] = [
+        1: DisplayArea(bounds: initial, viewport: initial),
+        2: DisplayArea(bounds: bounds, viewport: bounds.insetBy(dx: 6, dy: 6))
+    ]
+
+    func detected(
+        owner: String = "WindowManager",
+        layer: Int = 19,
+        visible: Bool = true,
+        frame: CGRect = bounds
+    ) -> Bool {
+        let inventory = WindowInventory([[
+            kCGWindowOwnerPID as String: pid_t(12345),
+            kCGWindowNumber as String: CGWindowID(42),
+            kCGWindowOwnerName as String: owner,
+            kCGWindowLayer as String: layer,
+            kCGWindowIsOnscreen as String: visible,
+            kCGWindowBounds as String: frame.dictionaryRepresentation,
+            kCGWindowAlpha as String: 1.0
+        ]], screens: screens)
+        return inventory.hasMissionControlBackdrop
+    }
+
+    #expect(detected())
+    #expect(!detected(owner: "Dock", layer: 20))
+    #expect(!detected(owner: "Dock"))
+    #expect(!detected(layer: 0))
+    #expect(!detected(visible: false))
+    #expect(!detected(frame: bounds.insetBy(dx: 6, dy: 6)))
+}

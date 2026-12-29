@@ -56,11 +56,28 @@ struct WindowInventory {
     var owners: [CGWindowID: pid_t] = [:]
     var processes: [pid_t] = []
 
-    init(_ snapshot: [[String: Any]]) {
+    private(set) var hasMissionControlBackdrop = false
+
+    static func current(on screens: [CGDirectDisplayID: DisplayArea]) -> WindowInventory? {
+        guard !Task.isCancelled,
+              let snapshot = CGWindowListCopyWindowInfo(
+                  [.optionAll, .excludeDesktopElements], kCGNullWindowID
+              ) as? [[String: Any]]
+        else { return nil }
+
+        return WindowInventory(snapshot, screens: screens)
+    }
+
+    init(_ snapshot: [[String: Any]], screens: [CGDirectDisplayID: DisplayArea] = [:]) {
         var seenProcesses: Set<pid_t> = []
         for info in snapshot {
             guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
                   let id = info[kCGWindowNumber as String] as? CGWindowID else { continue }
+
+            if #available(macOS 27, *), MissionControlObserver.isBackdrop(info, on: screens) {
+                hasMissionControlBackdrop = true
+                return
+            }
 
             // Inactive Spaces, hidden apps and minimized windows still own their slots.
             existing.insert(id)

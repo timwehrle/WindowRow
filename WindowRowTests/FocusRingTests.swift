@@ -1,4 +1,5 @@
 import AppKit
+import os
 import Testing
 
 @Test func `overlays use the primary screen origin for displays above and left`() {
@@ -26,4 +27,39 @@ import Testing
     #expect(focus.color == nil)
     focus.setColor(settings.focus.borderColor)
     #expect(focus.color == settings.focus.color)
+}
+
+@Test func `Mission Control waits for consecutive final frames after a position-only move`() async {
+    let target = CGRect(x: 6, y: 36, width: 900, height: 900)
+    let previous = target.offsetBy(dx: 800, dy: 0)
+    let ring = FocusRing(id: 42, frame: target)
+    let samples = OSAllocatedUnfairLock<[CGRect?]>(initialState: [
+        previous, previous, target, nil, target, previous, target, target
+    ])
+    let ready = await ring.waitForPlacement { id in
+        #expect(id == 42)
+        return samples.withLock { frames in
+            frames.isEmpty ? nil : frames.removeFirst()
+        }
+    }
+    #expect(ready)
+    #expect(samples.withLock { $0.isEmpty })
+}
+
+@MainActor
+@Test func `clearing focus cancels a pending Mission Control border`() {
+    let panel = FocusPanel()
+    let ring = FocusRing(id: 42, frame: CGRect(x: 6, y: 36, width: 900, height: 900))
+    var settings = Settings.Focus()
+    settings.style = .border
+    panel.beginTransition()
+    panel.apply(ring, settings: settings)
+    #expect(panel.current == nil)
+    #expect(panel.requested == ring)
+    let next = FocusRing(id: 43, frame: ring.frame)
+    panel.apply(next, settings: settings)
+    #expect(panel.requested == next)
+    #expect(panel.current == nil)
+    panel.clear()
+    #expect(panel.requested == nil)
 }

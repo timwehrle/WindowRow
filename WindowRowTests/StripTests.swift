@@ -578,3 +578,17 @@ private extension Strip {
     strip.arrange([2], focused: 2, viewport: 1012, settings: settings)
     #expect(strip.width(of: 2) == 650)
 }
+
+@Test func `selecting a Mission Control preview reveals focus after a manual pan`() {
+    var strip = Strip()
+    let ids: [CGWindowID] = [1, 2, 3, 4]
+    let settings = Settings()
+    strip.arrange(ids, focused: 1, viewport: 1012, settings: settings)
+    strip.pan(by: 200)
+    #expect(strip.positions[1] == -200)
+    strip.arrange(ids, focused: 1, revealFocus: true, viewport: 1012, settings: settings)
+    #expect(strip.positions[1] == 0)
+    strip.arrange(ids, focused: 4, revealFocus: true, viewport: 1012, settings: settings)
+    #expect(strip.focus == 4)
+    #expect(strip.positions[4] == 512)
+}

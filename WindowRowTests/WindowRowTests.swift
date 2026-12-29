@@ -1,3 +1,5 @@
+import AppKit
+import os
 import Testing
 
 @MainActor
@@ -49,4 +51,119 @@ import Testing
     #expect(focus.takeTarget() == nil)
     focus.didScan()
     #expect(focus.shouldYield(to: 20, navigating: true))
+}
+
+@MainActor
+@Test func `Mission Control pauses updates including screen changes and ignores duplicates`() async throws {
+    var requests = 0
+    let manager = WindowManager(
+        trusted: { true },
+        refresh: { _ in requests += 1 },
+        missionControlActive: { _ in true },
+        missionControlCheckInterval: .seconds(60)
+    )
+    defer { manager.pause() }
+    await manager.start()
+    try #require(manager.state == .running)
+    #expect(requests == 1)
+
+    // Duplicate exit outside Mission Control is ignored.
+    manager.missionControlExited()
+    #expect(requests == 1)
+
+    manager.missionControlEntered()
+    manager.missionControlEntered()
+    manager.update()
+    manager.focusChanged()
+    manager.spaceChanged()
+    manager.desktopChanged()
+    #expect(requests == 1)
+
+    manager.missionControlExited()
+    #expect(requests == 2)
+    manager.missionControlExited()
+    #expect(requests == 2)
+}
+
+@MainActor
+@Test func `Mission Control recovers when exit notification never arrives`() async throws {
+    var requests = 0
+    let overlayVisible = OSAllocatedUnfairLock<Bool?>(initialState: true)
+    let manager = WindowManager(
+        trusted: { true },
+        refresh: { _ in requests += 1 },
+        missionControlActive: { _ in overlayVisible.withLock { $0 } },
+        missionControlCheckInterval: .milliseconds(20)
+    )
+    defer { manager.pause() }
+    await manager.start()
+    try #require(manager.state == .running)
+    #expect(requests == 1)
+
+    manager.missionControlEntered()
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(requests == 1)
+
+    // Unavailable WindowServer snapshot must not prematurely exit Mission Control.
+    overlayVisible.withLock { $0 = nil }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(requests == 1)
+
+    overlayVisible.withLock { $0 = false }
+    let deadline = ContinuousClock.now + .seconds(1)
+    while requests == 1, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(requests == 2)
+}
+
+@MainActor
+@Test func `background focus notifications do not trigger updates`() async throws {
+    var requests = 0
+    let manager = WindowManager(
+        trusted: { true },
+        refresh: { _ in requests += 1 },
+        frontmostPID: { 42 }
+    )
+    defer { manager.pause() }
+    await manager.start()
+    try #require(manager.state == .running)
+    #expect(requests == 1)
+
+    manager.focusChanged(pid: 99)
+    #expect(requests == 1)
+
+    manager.focusChanged(pid: 42)
+    #expect(requests == 2)
+}
+
+@MainActor
+@Test func `re-enabling focus border requests a focus refresh when no ring is cached`() async throws {
+    var requests = 0
+    let manager = WindowManager(trusted: { true }, refresh: { _ in requests += 1 })
+    defer { manager.pause() }
+    await manager.start()
+    try #require(manager.state == .running)
+    #expect(requests == 1)
+
+    var disabled = manager.settings
+    disabled.focus.style = .native
+    try manager.applySettings(disabled, persist: false)
+    #expect(requests == 1)
+
+    var enabled = disabled
+    enabled.focus.style = .border
+    try manager.applySettings(enabled, persist: false)
+    #expect(requests == 2)
+}
+
+@Test func `scan reasons preserve higher priority intent when coalescing`() {
+    #expect(ScanReason.poll.merged(with: .focusChanged) == .focusChanged)
+    #expect(ScanReason.focusChanged.merged(with: .poll) == .focusChanged)
+    #expect(ScanReason.windowsChanged.merged(with: .spaceChanged) == .spaceChanged)
+    #expect(ScanReason.spaceChanged.merged(with: .windowsChanged) == .spaceChanged)
+    #expect(ScanReason.poll.isInterruptible)
+    #expect(ScanReason.focusChanged.isInterruptible)
+    #expect(!ScanReason.spaceChanged.isInterruptible)
+    #expect(!ScanReason.toggleFloating.isInterruptible)
 }

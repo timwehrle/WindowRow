@@ -87,6 +87,26 @@ private let desktopSpaces = DisplaySpaces(
     #expect(!waiting(confirmed))
 }
 
+@Test func `creating a desktop without entering it requires fresh matching scans`() {
+    let created = DisplaySpaces(
+        active: [1: SpaceInfo(id: 10, index: 1, count: 3), 2: SpaceInfo(id: 20, index: 2, count: 3)],
+        live: [10, 20, 30]
+    )
+    let ids: [CGDirectDisplayID: [CGWindowID]] = [1: [42]]
+    let before = SpaceScan(displays: [1, 2], spaces: desktopSpaces, groups: ids)
+    let added = SpaceScan(displays: [1, 2], spaces: created, groups: ids, previous: before)
+    let restored = SpaceScan(displays: [1, 2], spaces: created, groups: ids, focus: 42, previous: added)
+    let settled = SpaceScan(displays: [1, 2], spaces: created, groups: ids, focus: 42, previous: restored)
+    func waiting(_ sample: SpaceScan) -> Bool {
+        sample.needsConfirmation(
+            committed: desktopSpaces, strips: [:], switching: false, stillAssigned: { _, _ in true }
+        )
+    }
+    #expect(waiting(added))
+    #expect(waiting(restored))
+    #expect(!waiting(settled))
+}
+
 @Test func `polls confirm a disappearance even before a Space notification arrives`() {
     var strip = Strip()
     strip.arrange([1, 2], focused: 2, viewport: 800, settings: Settings())

@@ -1,12 +1,114 @@
 import ApplicationServices
 import Foundation
+import QuartzCore
+
+enum ScanReason: Equatable, Sendable {
+    case poll
+    case focusChanged
+    case windowsChanged
+    case toggleFloating
+    case spaceChanged
+
+    var isSwitching: Bool { self == .spaceChanged }
+    var isPoll: Bool { self == .poll }
+    var isInterruptible: Bool { self != .spaceChanged && self != .toggleFloating }
+
+    private var priority: Int {
+        switch self {
+        case .poll: 0
+        case .focusChanged: 1
+        case .windowsChanged: 2
+        case .toggleFloating: 3
+        case .spaceChanged: 4
+        }
+    }
+
+    func merged(with next: Self) -> Self {
+        next.priority >= priority ? next : self
+    }
+}
 
 extension Desktop {
+    struct RecheckContext: Equatable {
+        let frontmost: pid_t?
+        let owners: [CGWindowID: pid_t]
+    }
+
+    func updateRecheck(
+        needsRecheck: Bool, frontmost: pid_t?, visible: [CGWindowID: pid_t], now: TimeInterval = CACurrentMediaTime()
+    ) {
+        guard needsRecheck else {
+            recheckAttempts = 0
+            recheckContext = nil
+            recheckAt = .infinity
+            return
+        }
+
+        let context = RecheckContext(frontmost: frontmost, owners: visible)
+
+        if context != recheckContext {
+            recheckContext = context
+            recheckAttempts = 0
+            recheckAt = now + 1
+            return
+        }
+
+        // Only consume a retry attempt once the scheduled deadline has been reached.
+        guard now >= recheckAt else { return }
+
+        recheckAttempts += 1
+        guard recheckAttempts < 3 else {
+            recheckAt = .infinity
+            return
+        }
+
+        recheckAt = now + TimeInterval(1 << recheckAttempts)
+    }
+
+    func validate(
+        _ scan: Scan, spaces currentSpaces: DisplaySpaces, frames: [CGWindowID: CGRect],
+        request: ScanRequest, previous: SpaceScan?
+    ) -> ScanResult? {
+        let displays = Array(request.screens.keys)
+        // A Space may change while AX is waiting on another process.
+        guard currentSpaces == DisplaySpaces.current(for: displays) else { return .retry(nil) }
+
+        let sample = SpaceScan(
+            displays: displays, spaces: currentSpaces, groups: scan.groups,
+            frames: frames, screens: request.screens, focus: scan.focus.window(), previous: previous
+        )
+
+        if sample.needsConfirmation(
+            committed: spaces, strips: strips, switching: request.reason.isSwitching,
+            stillAssigned: { id, display in
+                !scan.minimized.contains(id) && currentSpaces.isDefinitelyOnActiveSpace(id, on: display)
+            }
+        ) {
+            return .retry(sample)
+        }
+
+        return nil
+    }
+
     struct Scan {
         var windows: [CGWindowID: AXUIElement] = [:]
         var groups: [CGDirectDisplayID: [CGWindowID]] = [:]
         var minimized: Set<CGWindowID> = []
         var focus = FocusSample.unavailable
+
+        /// AX may recover without another notification or a change in window bounds.
+        func needsRecheck(
+            frontmost: pid_t?, visible: [CGWindowID: pid_t], eligible: [CGWindowID: pid_t]
+        ) -> Bool {
+            if let frontmost, visible.values.contains(frontmost),
+               focus.window().flatMap({ visible[$0] }) != frontmost
+            {
+                return true
+            }
+            return eligible.contains { id, pid in
+                visible[id] == pid && windows[id] == nil && !minimized.contains(id)
+            }
+        }
     }
 
     func scanWindows(

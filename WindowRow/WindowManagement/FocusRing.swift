@@ -21,6 +21,27 @@ struct FocusRing: Equatable, Sendable {
         CGRect(x: frame.minX, y: screenTop - frame.maxY, width: frame.width, height: frame.height)
             .insetBy(dx: -width, dy: -width)
     }
+
+    /// Mission Control transforms the app window independently of our border panel.
+    /// A completed AX move alone doesn't mean the final frame is on screen yet.
+    @concurrent
+    func waitForPlacement(
+        readFrame: @Sendable (CGWindowID) -> CGRect? = currentWindowFrame
+    ) async -> Bool {
+        var matched = false
+        for _ in 0 ..< 12 {
+            guard !Task.isCancelled else { return false }
+
+            let matches = readFrame(id) == frame
+
+            if matches, matched { return true }
+            matched = matches
+            do {
+                try await Task.sleep(for: .milliseconds(16))
+            } catch { return false }
+        }
+        return false
+    }
 }
 
 extension Settings.Focus {
@@ -46,7 +67,12 @@ extension Settings.Focus {
 @MainActor
 final class FocusPanel {
     private var panel: NSPanel?
-    private var previous: CGWindowID?
+    private var needsConfirmation = false
+    private var confirmation: Task<Void, Never>?
+    private var pending: (ring: FocusRing, settings: Settings.Focus)?
+    private(set) var current: FocusRing?
+
+    var requested: FocusRing? { pending?.ring ?? current }
 
     func windowUnderPointer() -> Int {
         let point = NSEvent.mouseLocation
@@ -56,24 +82,50 @@ final class FocusPanel {
         return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: number)
     }
 
+    func beginTransition() {
+        clear()
+        needsConfirmation = true
+    }
+
     func clear() {
+        confirmation?.cancel()
+        confirmation = nil
+        pending = nil
         panel?.orderOut(nil)
-        previous = nil
+        current = nil
     }
 
     func apply(_ ring: FocusRing?, settings: Settings.Focus) {
-        guard settings.style == .border, settings.opacity > 0, let ring,
-              let top = NSScreen.screens.first?.frame.maxY
-        else {
-            if previous != nil { clear() }
+        guard settings.style == .border, settings.opacity > 0, let ring else {
+            if current != nil || pending != nil { clear() }
             return
         }
+
+        if needsConfirmation {
+            guard pending?.ring != ring || pending?.settings != settings else { return }
+
+            confirmation?.cancel()
+            pending = (ring, settings)
+            confirmation = Task { [weak self] in
+                let ready = await ring.waitForPlacement()
+                guard let self, !Task.isCancelled else { return }
+
+                pending = nil
+                confirmation = nil
+                guard ready else { return }
+
+                needsConfirmation = false
+                apply(ring, settings: settings)
+            }
+            return
+        }
+        guard let top = NSScreen.screens.first?.frame.maxY else { return }
 
         let rect = ring.panelFrame(screenTop: top, width: settings.width)
         let window = panel ?? makePanel(rect)
         panel = window
 
-        if let previous, previous != ring.id { window.orderOut(nil) }
+        if let previous = current?.id, previous != ring.id { window.orderOut(nil) }
 
         if window.frame != rect {
             if window.frame.size == rect.size {
@@ -95,7 +147,7 @@ final class FocusPanel {
         layer?.opacity = workspace.accessibilityDisplayShouldIncreaseContrast ? 1 : Float(settings.opacity)
         CATransaction.commit()
 
-        if previous != ring.id, settings.duration > 0, !workspace.accessibilityDisplayShouldReduceMotion {
+        if current?.id != ring.id, settings.duration > 0, !workspace.accessibilityDisplayShouldReduceMotion {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
             fade.duration = Double(settings.duration) / 1000
@@ -103,7 +155,7 @@ final class FocusPanel {
             layer?.add(fade, forKey: "opacity")
         }
         window.order(.below, relativeTo: Int(ring.id))
-        previous = ring.id
+        current = ring
     }
 
     private func makePanel(_ frame: CGRect) -> NSPanel {
@@ -127,6 +179,10 @@ final class FocusPanel {
         panel.contentView?.wantsLayer = true
         panel.contentView?.layer?.cornerCurve = .continuous
         panel.contentView?.setAccessibilityElement(false)
+
+        if panel.windowNumber > 0 {
+            setWindowExposeFade(CGWindowID(panel.windowNumber))
+        }
         return panel
     }
 }

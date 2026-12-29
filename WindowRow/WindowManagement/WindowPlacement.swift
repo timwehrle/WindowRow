@@ -25,21 +25,23 @@ struct WindowPlacement {
         self.frame = frame
     }
 
-    var prefersFloating: Bool {
-        prefersFloating(forHeight: nil)
+    enum FloatingConstraint: Equatable, Sendable {
+        case fixedHeight
+        case proportional(Double)
     }
 
-    func prefersFloating(forHeight targetHeight: CGFloat?) -> Bool {
-        guard let resize else { return false }
+    func floatingConstraint(forHeight targetHeight: CGFloat? = nil) -> FloatingConstraint? {
+        guard let resize else { return nil }
 
         if let targetHeight, abs(resize.target.height - targetHeight) > 1 {
-            return false
+            return nil
         }
 
         // Allow terminal cell rounding. A fixed height must survive two
         // identical requests before we give up on filling the column.
         if resize.retryAfter != nil, frame.size == resize.observed {
-            return abs(frame.height - resize.target.height) > max(32, resize.target.height * 0.05)
+            let fixed = abs(frame.height - resize.target.height) > max(32, resize.target.height * 0.05)
+            return fixed ? .fixedHeight : nil
         }
 
         // Video windows can fill the height by deriving their width from it.
@@ -49,10 +51,12 @@ struct WindowPlacement {
               abs(frame.width - before.width) > 32,
               abs(frame.height - resize.target.height) <= 2,
               abs(frame.width - resize.target.width) > max(32, resize.target.width * 0.05)
-        else { return false }
+        else { return nil }
 
         let proportionalWidth = frame.height * before.width / before.height
-        return abs(frame.width - proportionalWidth) <= 2
+        guard abs(frame.width - proportionalWidth) <= 2 else { return nil }
+
+        return .proportional(Double(before.width / before.height))
     }
 
     var needsSizeCheck: Bool {

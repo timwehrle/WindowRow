@@ -138,6 +138,7 @@ struct Strip {
     mutating func arrange(
         _ visible: [CGWindowID],
         focused: CGWindowID?,
+        revealFocus: Bool = false,
         viewport: Int,
         settings: Settings,
         drag: (id: CGWindowID, center: Int)? = nil,
@@ -206,8 +207,9 @@ struct Strip {
 
         if let anchor, offsets.indices.contains(anchor) { scroll = offsets[anchor] }
         end = max(0, (offsets.last ?? 0) + (order.last.map(width) ?? 0) - viewport)
-        // Polling reports the same focus during a gesture. Reveal only on a real focus change.
-        if focus != previousFocus || drag != nil || end == 0 {
+        // Selecting a preview can reaffirm the same partially scrolled window.
+        // Ordinary polls must leave a manual pan alone.
+        if focus != previousFocus || (revealFocus && focused != nil && focus == focused) || drag != nil || end == 0 {
             manualScroll = false
         }
 

@@ -6,38 +6,90 @@ extension Notification.Name {
     static let windowStructureChanged = Notification.Name("WindowRow.windowStructureChanged")
 }
 
-/// Workspace notifications cover app switches. Only the active app needs an
-/// observer for focus changes between its own windows.
+/// Maintains persistent AX observers for running regular applications so focus
+/// and window lifecycle changes arrive without polling or re-attachment races.
 actor FocusObserver {
-    private var current: (pid: pid_t, observer: AXObserver)?
+    private struct Entry {
+        let observer: AXObserver
+        var pending: [String]
+        var attached = false
+    }
+
+    private static let notifications: [String] = [
+        kAXFocusedWindowChangedNotification,
+        kAXWindowCreatedNotification,
+        kAXUIElementDestroyedNotification,
+        kAXWindowMiniaturizedNotification,
+        kAXWindowDeminiaturizedNotification
+    ]
+
+    private var entries: [pid_t: Entry] = [:]
+
+    func observeAll(_ pids: [pid_t]) {
+        for pid in pids {
+            observe(pid)
+        }
+    }
 
     func observe(_ pid: pid_t?) {
-        guard current?.pid != pid else { return }
-
-        if let current {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(current.observer), .commonModes)
-            self.current = nil
-        }
         guard let pid, pid != getpid() else { return }
 
-        var observer: AXObserver?
-        let result = AXObserverCreate(pid, { _, _, notification, _ in
-            let name: Notification.Name = (notification as String) == kAXFocusedWindowChangedNotification
-                ? .windowFocusChanged
-                : .windowStructureChanged
-            NotificationCenter.default.post(name: name, object: nil)
-        }, &observer)
-        guard result == .success, let observer else { return }
+        if let existing = entries[pid], existing.pending.isEmpty { return }
+
+        var entry: Entry
+
+        if let existing = entries[pid] {
+            entry = existing
+        } else {
+            var created: AXObserver?
+            let result = AXObserverCreate(pid, { _, element, notification, _ in
+                var source: pid_t = 0
+                AXUIElementGetPid(element, &source)
+                let name: Notification.Name = (notification as String) == kAXFocusedWindowChangedNotification
+                    ? .windowFocusChanged
+                    : .windowStructureChanged
+                NotificationCenter.default.post(name: name, object: source == 0 ? nil : NSNumber(value: source))
+            }, &created)
+            guard result == .success, let created else { return }
+
+            entry = Entry(observer: created, pending: Self.notifications)
+        }
 
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.1)
-        guard AXObserverAddNotification(observer, app, kAXFocusedWindowChangedNotification as CFString, nil) == .success
-        else { return }
+        var remaining: [String] = []
+        var registeredAny = entry.attached
+        for notification in entry.pending {
+            switch AXObserverAddNotification(entry.observer, app, notification as CFString, nil) {
+            case .notificationAlreadyRegistered, .success:
+                registeredAny = true
+            case .actionUnsupported, .attributeUnsupported, .notificationUnsupported:
+                break
+            default:
+                remaining.append(notification)
+            }
+        }
+        guard registeredAny else { return }
 
-        _ = AXObserverAddNotification(observer, app, kAXWindowCreatedNotification as CFString, nil)
-        _ = AXObserverAddNotification(observer, app, kAXUIElementDestroyedNotification as CFString, nil)
-        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-        current = (pid, observer)
+        if !entry.attached {
+            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(entry.observer), .commonModes)
+            entry.attached = true
+        }
+        entry.pending = remaining
+        entries[pid] = entry
+    }
+
+    func remove(_ pid: pid_t) {
+        guard let entry = entries.removeValue(forKey: pid), entry.attached else { return }
+
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(entry.observer), .commonModes)
+    }
+
+    func stopAll() {
+        for entry in entries.values where entry.attached {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(entry.observer), .commonModes)
+        }
+        entries.removeAll()
     }
 }
 

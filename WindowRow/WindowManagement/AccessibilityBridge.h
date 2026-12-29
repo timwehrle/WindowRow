@@ -91,5 +91,37 @@ static inline double windowCornerRadius(CGWindowID windowID) {
     return radius;
 }
 
+// WindowServer emits these when a window joins or leaves a Space, including
+// the WindowManager backdrop. The callback has process lifetime and no context.
+typedef void (*SpaceWindowCallback)(uint32_t, const void * _Nullable, size_t, void * _Nullable);
+static inline void observeSpaceWindows(SpaceWindowCallback _Nonnull callback) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        CGError (*subscribe)(SpaceWindowCallback, uint32_t, void *) =
+            dlsym(RTLD_DEFAULT, "SLSRegisterNotifyProc");
+        if (!subscribe) return;
+        subscribe(callback, 1325, NULL);
+        subscribe(callback, 1326, NULL);
+    });
+}
+
+// Request Exposé fading as a visual hint. The panel still needs explicit hiding.
+static inline void setWindowExposeFade(CGWindowID windowID) {
+    static CGError (*setTags)(CGSConnectionID, CGWindowID, uint64_t *, int);
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        setTags = dlsym(RTLD_DEFAULT, "SLSSetWindowTags");
+        if (!setTags) {
+            setTags = dlsym(RTLD_DEFAULT, "CGSSetWindowTags");
+        }
+    });
+    if (!CGSMainConnectionID || !setTags || windowID == 0) {
+        return;
+    }
+    // Bit 9 = kCGSExposeFadeTagBit.
+    uint64_t tags = (1ULL << 9);
+    setTags(CGSMainConnectionID(), windowID, &tags, 64);
+}
+
 // Swift imports this constant as mutable global state.
 static inline CFStringRef _Nonnull accessibilityPromptKey(void) CF_RETURNS_NOT_RETAINED { return kAXTrustedCheckOptionPrompt; }

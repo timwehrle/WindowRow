@@ -17,7 +17,7 @@ struct SpaceInfo: Equatable, Sendable {
     }
 }
 
-struct DisplaySpaces: Sendable {
+struct DisplaySpaces: Equatable, Sendable {
     let active: [CGDirectDisplayID: SpaceInfo]
     let live: Set<UInt64>
 
@@ -114,6 +114,7 @@ struct DisplaySpaces: Sendable {
 /// A swipe can move the same windows through several frames before membership changes.
 /// Compare geometry only for managed windows, ignoring panels and front-to-back order.
 struct SpaceScan: Sendable {
+    private let spaces: DisplaySpaces
     private let members: [SpaceKey: Set<CGWindowID>]
     private let frames: [CGWindowID: CGRect]
     private let screens: [CGDirectDisplayID: DisplayArea]
@@ -129,6 +130,7 @@ struct SpaceScan: Sendable {
         focus: CGWindowID? = nil,
         previous: SpaceScan? = nil
     ) {
+        self.spaces = spaces
         members = Dictionary(uniqueKeysWithValues: displays.map {
             (spaces.key(for: $0), Set(groups[$0] ?? []))
         })
@@ -137,7 +139,8 @@ struct SpaceScan: Sendable {
         self.screens = screens
         self.focus = focus
 
-        if let previous, previous.members == members, previous.frames == self.frames,
+        if let previous, previous.spaces == spaces, previous.members == members,
+           previous.frames == self.frames,
            previous.screens == screens, previous.focus == focus
         {
             matches = previous.matches + 1
@@ -152,15 +155,14 @@ struct SpaceScan: Sendable {
         switching: Bool,
         stillAssigned: (CGWindowID, CGDirectDisplayID) -> Bool
     ) -> Bool {
-        if switching, matches < 2 { return true }
+        // Mission Control can add or remove a desktop without changing the active ID.
+        if matches < 2, switching || spaces != committed { return true }
 
         return members.contains { key, ids in
-            if committed.key(for: key.display) != key, matches < 2 { return true }
-
             // During a swipe even windows missing from the on-screen list can
             // still belong to this Space. Allow extra samples for those windows,
             // but don't indefinitely block a hidden or newly ineligible window.
-            return strips[key]?.order.contains { id in
+            strips[key]?.order.contains { id in
                 guard !ids.contains(id) else { return false }
 
                 return matches < 2 || (matches < 5 && stillAssigned(id, key.display))

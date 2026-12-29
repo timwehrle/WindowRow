@@ -12,43 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         manager.indicator.logo = WindowRowApp.logo
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(activated), name: .windowFocusChanged, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(windowsChanged), name: .windowStructureChanged, object: nil
-        )
-        let workspace = NSWorkspace.shared.notificationCenter
-        workspace.addObserver(
-            self,
-            selector: #selector(activated),
-            name: NSWorkspace.didActivateApplicationNotification,
-            object: nil
-        )
-        workspace.addObserver(
-            self,
-            selector: #selector(windowsChanged),
-            name: NSWorkspace.didLaunchApplicationNotification,
-            object: nil
-        )
-        workspace.addObserver(
-            self,
-            selector: #selector(spaceChanged),
-            name: NSWorkspace.activeSpaceDidChangeNotification,
-            object: nil
-        )
-        workspace.addObserver(
-            self,
-            selector: #selector(refresh),
-            name: NSWorkspace.didWakeNotification,
-            object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(refresh),
-            name: NSApplication.didChangeScreenParametersNotification,
-            object: nil
-        )
+        observeSystemEvents()
 
         if manager.hasAccess {
             start()
@@ -57,11 +21,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    @objc private func activated() {
-        manager.focusChanged()
+    private func observeSystemEvents() {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(windowFocusChanged(_:)), name: .windowFocusChanged, object: nil)
+        center.addObserver(self, selector: #selector(windowsChanged), name: .windowStructureChanged, object: nil)
+        center.addObserver(
+            self, selector: #selector(refresh), name: NSApplication.didChangeScreenParametersNotification, object: nil
+        )
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(
+            self, selector: #selector(applicationActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil
+        )
+        workspace.addObserver(
+            self, selector: #selector(applicationLaunched(_:)),
+            name: NSWorkspace.didLaunchApplicationNotification, object: nil
+        )
+        workspace.addObserver(
+            self, selector: #selector(applicationTerminated(_:)),
+            name: NSWorkspace.didTerminateApplicationNotification, object: nil
+        )
+        workspace.addObserver(
+            self, selector: #selector(windowsChanged), name: NSWorkspace.didHideApplicationNotification, object: nil
+        )
+        workspace.addObserver(
+            self, selector: #selector(windowsChanged), name: NSWorkspace.didUnhideApplicationNotification, object: nil
+        )
+        workspace.addObserver(
+            self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil
+        )
+        workspace.addObserver(
+            self, selector: #selector(refresh), name: NSWorkspace.didWakeNotification, object: nil
+        )
+    }
+
+    @objc private func windowFocusChanged(_ notification: Notification) {
+        let pid = (notification.object as? NSNumber)?.int32Value
+        manager.focusChanged(pid: pid)
+    }
+
+    @objc private func applicationActivated(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        manager.focusChanged(pid: app?.processIdentifier)
     }
 
     @objc private func windowsChanged() {
+        manager.windowsChanged()
+    }
+
+    @objc private func applicationLaunched(_ notification: Notification) {
+        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+           app.activationPolicy == .regular
+        {
+            manager.applicationLaunched(app.processIdentifier)
+        }
+        manager.windowsChanged()
+    }
+
+    @objc private func applicationTerminated(_ notification: Notification) {
+        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+            manager.applicationTerminated(app.processIdentifier)
+        }
         manager.windowsChanged()
     }
 
