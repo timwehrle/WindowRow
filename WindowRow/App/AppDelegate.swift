@@ -1,14 +1,18 @@
+import Observation
 import SwiftUI
 
 @MainActor
+@Observable
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let manager = WindowManager()
+    let license = LicenseController()
+    var requestedSettingsTab: SettingsTab?
     #if WINDOWROW_DISTRIBUTION
         let updates = UpdateController()
     #endif
 
-    private var setupWindow: NSWindow?
-    private var accessCheck: Task<Void, Never>?
+    @ObservationIgnored private var setupWindow: NSWindow?
+    @ObservationIgnored private var accessCheck: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         manager.indicator.logo = WindowRowApp.logo

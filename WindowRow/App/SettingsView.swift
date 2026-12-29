@@ -1,23 +1,32 @@
 import SwiftUI
 
-struct SettingsView: View {
-    private enum SettingsTab: String, Hashable {
-        case applications
-        case general
-        case layout
-        case focus
-        case shortcuts
-    }
+enum SettingsTab: String, Hashable {
+    case applications
+    case focus
+    case general
+    case layout
+    case license
+    case shortcuts
+}
 
+struct SettingsView: View {
     let manager: WindowManager
+    let license: LicenseController
+    @Binding var requestedTab: SettingsTab?
 
     @State private var selectedTab: SettingsTab = .general
     @State private var draft: Settings
     @State private var errorMessage: String?
     @State private var persistence = SettingsPersistence()
 
-    init(manager: WindowManager) {
+    init(
+        manager: WindowManager,
+        license: LicenseController,
+        requestedTab: Binding<SettingsTab?> = .constant(nil)
+    ) {
         self.manager = manager
+        self.license = license
+        _requestedTab = requestedTab
         _draft = State(initialValue: manager.settings)
     }
 
@@ -46,11 +55,21 @@ struct SettingsView: View {
             ShortcutsSettingsView(shortcuts: $draft.shortcuts, input: manager.input)
                 .tabItem { Label("Shortcuts", systemImage: "keyboard") }
                 .tag(SettingsTab.shortcuts)
+
+            if license.showsLicenseUI {
+                LicenseSettingsView(license: license)
+                    .tabItem { Label("License", systemImage: "key") }
+                    .tag(SettingsTab.license)
+            }
         }
         .frame(width: 500)
         .frame(height: tabHeight)
         .onAppear {
             draft = manager.settings
+            applyRequestedTab()
+        }
+        .onChange(of: requestedTab) {
+            applyRequestedTab()
         }
         .onChange(of: draft) {
             applyLiveAndScheduleSave()
@@ -66,8 +85,20 @@ struct SettingsView: View {
         case .focus: 470
         case .general: 390
         case .layout: 530
+        case .license: 390
         case .shortcuts: 540
         }
+    }
+
+    private func applyRequestedTab() {
+        guard let tab = requestedTab else { return }
+
+        if tab == .license, !license.showsLicenseUI {
+            requestedTab = nil
+            return
+        }
+        selectedTab = tab
+        requestedTab = nil
     }
 
     private func applyLiveAndScheduleSave() {

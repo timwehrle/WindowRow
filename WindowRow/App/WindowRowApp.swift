@@ -27,7 +27,14 @@ struct WindowRowApp: App {
         }
 
         SwiftUI.Settings {
-            SettingsView(manager: delegate.manager)
+            SettingsView(
+                manager: delegate.manager,
+                license: delegate.license,
+                requestedTab: Binding(
+                    get: { delegate.requestedSettingsTab },
+                    set: { delegate.requestedSettingsTab = $0 }
+                )
+            )
         }
     }
 }
