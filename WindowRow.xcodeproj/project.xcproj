@@ -10,6 +10,15 @@
       "Base",
     ],
   },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/sparkle-project/Sparkle",
+      "version": {
+        "up-to-next-major-version": "2.11.1",
+      },
+    },
+  ],
   "files": [
     { "kind": "folder", "path": ".github" },
     { "path": "LICENSE" },
@@ -47,6 +56,7 @@
             "App/Settings/ShortcutsSettingsView.swift",
             "App/SettingsView.swift",
             "App/SetupView.swift",
+            "App/UpdateController.swift",
             "App/WindowRowApp.swift",
             "Assets.xcassets",
             "Info.plist",
@@ -86,6 +96,13 @@
         "compile-sources",
         "frameworks",
         "resources",
+      ],
+      "package-product-members": [
+        {
+          "package": "Sparkle",
+          "product-name": "Sparkle",
+          "build-phase": { "build-phase": "frameworks" },
+        },
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "WindowRow",

@@ -3,6 +3,10 @@ import SwiftUI
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let manager = WindowManager()
+    #if WINDOWROW_DISTRIBUTION
+        let updates = UpdateController()
+    #endif
+
     private var setupWindow: NSWindow?
     private var accessCheck: Task<Void, Never>?
 

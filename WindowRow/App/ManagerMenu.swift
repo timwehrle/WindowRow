@@ -29,6 +29,9 @@ struct ManagerMenu: View {
         Divider()
         Button("Settings…", action: showSettings)
             .keyboardShortcut(",")
+        #if WINDOWROW_DISTRIBUTION
+            UpdateButton(updates: delegate.updates)
+        #endif
         Button("About Window Row", action: showAboutPanel)
         Button("Quit Window Row", action: quit)
             .keyboardShortcut("q")
