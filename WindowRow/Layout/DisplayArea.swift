@@ -25,6 +25,17 @@ extension NSScreen {
     var displayID: CGDirectDisplayID? {
         deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
     }
+
+    static func preferredFrameRateRange(for maximumFPS: Int) -> CAFrameRateRange {
+        // Let faster fixed-refresh displays choose a supported cadence above 120.
+        let maximum = Float(maximumFPS)
+        let target = min(120, maximum)
+        return CAFrameRateRange(minimum: target, maximum: maximum, preferred: target)
+    }
+
+    var preferredFrameRateRange: CAFrameRateRange {
+        Self.preferredFrameRateRange(for: maximumFramesPerSecond)
+    }
 }
 
 struct DisplayArea: Equatable, Sendable {

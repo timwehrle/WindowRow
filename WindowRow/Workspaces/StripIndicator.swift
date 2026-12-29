@@ -176,7 +176,7 @@ final class StripIndicator {
         animation = next
         started = CACurrentMediaTime()
         let displayLink = screen.displayLink(target: self, selector: #selector(tick(_:)))
-        displayLink.preferredFrameRateRange = WindowManager.frameRate(for: screen.maximumFramesPerSecond)
+        displayLink.preferredFrameRateRange = screen.preferredFrameRateRange
         link = displayLink
         displayLink.add(to: .main, forMode: .common)
     }

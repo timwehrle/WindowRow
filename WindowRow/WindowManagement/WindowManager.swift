@@ -24,33 +24,43 @@ final class WindowManager {
 
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private var missionControlWatchdog: Task<Void, Never>?
-    @ObservationIgnored var focusLookup: Task<Void, Never>?
+    @ObservationIgnored private var focusLookup: Task<Void, Never>?
     @ObservationIgnored let desktop = Desktop()
     @ObservationIgnored let focusPanel = FocusPanel()
     @ObservationIgnored let input: any WindowInputManaging
-    @ObservationIgnored var worker: (task: Task<Void, Never>, interruptible: Bool)?
-    @ObservationIgnored var pending: ScanReason?
+    @ObservationIgnored private var worker: (task: Task<Void, Never>, interruptible: Bool)?
+    @ObservationIgnored private var pending: ScanReason?
 
-    @ObservationIgnored var displayLink: CADisplayLink?
-    @ObservationIgnored var frameTask: Task<Void, Never>?
-    @ObservationIgnored var navigation: Task<Void, Never>?
-    @ObservationIgnored var transition = Transition.none
+    @ObservationIgnored private lazy var frameLoop = FrameLoop(
+        desktop: desktop,
+        canSettle: { [weak self] in self?.navigation == nil },
+        onFrame: { [weak self] ring in
+            guard let self, let ring, ring != focusPanel.requested else { return }
+
+            focusPanel.apply(ring, settings: settings.focus)
+        },
+        onSettled: { [weak self] ring in
+            guard let self else { return }
+
+            if ring != focusPanel.requested {
+                focusPanel.apply(ring, settings: settings.focus)
+            }
+            settleNavigation()
+        }
+    )
+    @ObservationIgnored private var navigation: Task<Void, Never>?
+    @ObservationIgnored private var transition = Transition.none
     @ObservationIgnored private let missionControl = MissionControlObserver()
     @ObservationIgnored private let focus = WindowFocus()
     @ObservationIgnored private let observer = FocusObserver()
     @ObservationIgnored private var activation: Task<Void, Never>?
     @ObservationIgnored private var focusRequests = FocusCoordinator()
-    @ObservationIgnored var scrolled: CGDirectDisplayID?
     @ObservationIgnored private var actions: [WindowAction] = []
     @ObservationIgnored private var scrollDisplay: CGDirectDisplayID?
-    @ObservationIgnored var gesture = ScrollGesture()
-    @ObservationIgnored var direct: Set<CGDirectDisplayID> = []
-    @ObservationIgnored var lastScroll = 0.0
-    @ObservationIgnored var areas: [CGDirectDisplayID: DisplayArea] = [:]
-    @ObservationIgnored var deltas: [CGDirectDisplayID: Int] = [:]
+    @ObservationIgnored private var areas: [CGDirectDisplayID: DisplayArea] = [:]
 
     @ObservationIgnored private var monitor: Any?
-    @ObservationIgnored var drag: Drag?
+    @ObservationIgnored private var drag: Drag?
     @ObservationIgnored private var lastUpdate = 0.0
 
     @ObservationIgnored private let trusted: () -> Bool
@@ -145,10 +155,7 @@ final class WindowManager {
 
         if previous.freeScrolling != updated.freeScrolling {
             focusRequests = FocusCoordinator()
-            gesture = ScrollGesture()
-            scrolled = nil
-            deltas.removeAll()
-            direct.removeAll()
+            frameLoop.resetScrolling()
         }
         settings = updated
 
@@ -222,7 +229,7 @@ final class WindowManager {
     }
 
     func settleNavigation() {
-        guard navigation == nil, displayLink == nil else { return }
+        guard navigation == nil, !frameLoop.isRunning else { return }
         guard let target = focusRequests.takeTarget() else {
             refreshIfIdle()
             return
@@ -254,8 +261,7 @@ final class WindowManager {
               let fallback = fallbackDisplay
         else { return false }
 
-        scrolled = nil
-        lastScroll = 0
+        frameLoop.clearScrollTarget()
 
         if scrollDisplay != display {
             actions.removeAll()
@@ -273,13 +279,43 @@ final class WindowManager {
         let scan = worker?.task
         let lookup = focusLookup
         pending = nil
-        deltas.removeAll()
-        direct.removeAll()
+        frameLoop.clearPendingDeltas()
         navigation = Task { [weak self] in
             await scan?.value
             await lookup?.value
             await self?.drainActions(fallback: fallback)
         }
+        return true
+    }
+
+    func scroll(at point: CGPoint, sample: ScrollGesture.Sample) -> Bool {
+        guard state == .running, transition == .none, drag == nil,
+              let display = areas.first(where: { $0.value.bounds.contains(point) })?.key
+        else { return false }
+
+        if !settings.freeScrolling {
+            let step = frameLoop.focusStep(sample)
+
+            if step != 0 {
+                perform(.focus(step), on: display)
+            }
+            return true
+        }
+
+        let amount = frameLoop.scrollDelta(sample)
+        guard amount != 0 else { return true }
+
+        // The last frame requests a fresh scan. Yield an in-progress poll
+        // before it makes more synchronous AX queries ahead of the gesture.
+        if worker?.interruptible == true {
+            worker?.task.cancel()
+            worker = nil
+            pending = nil
+        }
+        focusLookup?.cancel()
+        focusLookup = nil
+        focusPanel.clear()
+        frameLoop.enqueueScroll(amount: amount, on: display, direct: sample.precise)
         return true
     }
 
@@ -339,11 +375,11 @@ extension WindowManager {
         }
 
         if focusRequests.shouldYield(to: frontmost, navigating: navigation != nil)
-            || (scrolled != nil && displayLink != nil)
+            || frameLoop.isScrolling
         {
             cancelWork()
         }
-        scrolled = nil
+        frameLoop.clearScrolledDisplay()
         guard state == .running, transition == .none else { return }
 
         if refresh == nil, drag == nil, navigation == nil, worker == nil, let frontmost {
@@ -385,7 +421,7 @@ extension WindowManager {
     private func refreshIfIdle(reason: ScanReason = .windowsChanged) {
         // Switching apps via a shortcut emits activation notifications. The final
         // animation frame already requests a scan, so avoid blocking it with another.
-        if displayLink == nil, navigation == nil { update(reason: reason) }
+        if !frameLoop.isRunning, navigation == nil { update(reason: reason) }
     }
 
     func missionControlEntered() {
@@ -477,7 +513,7 @@ extension WindowManager {
         areas = NSScreen.displayAreas(padding: Double(settings.padding), gap: settings.gap)
         guard !areas.isEmpty else { return }
 
-        let settled = displayLink == nil ? scrolled : nil
+        let settled = frameLoop.settledScrollDisplay
         let task = Task { [weak self, drag] in
             guard let self else { return }
 
@@ -501,16 +537,16 @@ extension WindowManager {
     private func drainPending() {
         // Defer structural scans until an active animation settles; the final
         // animation frame already requests reconciliation.
-        guard let next = pending, next.isSwitching || (displayLink == nil && navigation == nil) else { return }
+        guard let next = pending, next.isSwitching || (!frameLoop.isRunning && navigation == nil) else { return }
 
         pending = nil
         update(reason: next)
     }
 
     private func applySelection(_ selection: Desktop.Selection) {
-        if selection.moving || displayLink != nil {
+        if selection.moving || frameLoop.isRunning {
             focusPanel.clear()
-            startFrames(on: selection.display)
+            frameLoop.start(on: selection.display)
         } else {
             focusPanel.apply(selection.ring, settings: settings.focus)
         }
@@ -524,7 +560,7 @@ extension WindowManager {
 
         if let display = snapshot.motion {
             focusPanel.clear()
-            startFrames(on: display)
+            frameLoop.start(on: display)
         } else {
             focusPanel.apply(snapshot.ring, settings: settings.focus)
         }
@@ -583,9 +619,7 @@ extension WindowManager {
     }
 
     private func finishScroll(on display: CGDirectDisplayID?, target: FocusTarget?) {
-        guard let display, display == scrolled, displayLink == nil else { return }
-
-        scrolled = nil
+        guard frameLoop.consumeScrolledDisplay(display) else { return }
 
         if let target {
             requestFocus(target)
@@ -615,21 +649,14 @@ extension WindowManager {
     }
 
     private func cancelWork() {
-        displayLink?.invalidate()
-        displayLink = nil
-        frameTask?.cancel()
-        frameTask = nil
+        frameLoop.cancel()
         activation?.cancel()
         activation = nil
         focusRequests = FocusCoordinator()
-        scrolled = nil
         navigation?.cancel()
         navigation = nil
         actions.removeAll()
         scrollDisplay = nil
-        gesture = ScrollGesture()
-        direct.removeAll()
-        deltas.removeAll()
         worker?.task.cancel()
         worker = nil
         focusLookup?.cancel()
