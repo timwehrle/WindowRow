@@ -118,7 +118,7 @@ final class WindowManager {
 
         if refresh == nil {
             dragMonitor.start(
-                canTrack: { [weak self] in self?.transition == .none },
+                canTrack: { [weak self] in self?.transition == Transition.none },
                 windowUnderPointer: { [weak self] in self?.focusPanel.windowUnderPointer() ?? 0 },
                 onBeginOrEnd: { [weak self] in self?.cancelWork() },
                 onDrag: { [weak self] in self?.focusPanel.clear() },
