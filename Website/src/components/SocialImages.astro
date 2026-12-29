@@ -1,0 +1,36 @@
+---
+const image = new URL('/window-row.png', Astro.site).href;
+
+const alt =
+	'Window Row on Mac with Finder in focus between a photo and a packing list.';
+---
+
+<link
+	rel="apple-touch-icon"
+	sizes="180x180"
+	href="/apple-touch-icon.png"
+/>
+<meta
+	property="og:image"
+	content={image}
+/>
+<meta
+	property="og:image:width"
+	content="1200"
+/>
+<meta
+	property="og:image:height"
+	content="630"
+/>
+<meta
+	property="og:image:alt"
+	content={alt}
+/>
+<meta
+	name="twitter:image"
+	content={image}
+/>
+<meta
+	name="twitter:image:alt"
+	content={alt}
+/>

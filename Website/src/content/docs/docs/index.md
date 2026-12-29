@@ -9,7 +9,7 @@ Window Row arranges windows side by side in a horizontal row. When the row exten
 
 ## Set up Window Row
 
-Window Row requires macOS 14 or later.
+Window Row requires macOS 15 or later.
 
 1. Open Window Row and click **Open Accessibility Settings**.
 2. In **System Settings → Privacy & Security → Accessibility**, turn on **Window Row**.

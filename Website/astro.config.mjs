@@ -1,4 +1,5 @@
 // @ts-check
+import { copyFile } from 'node:fs/promises';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import tailwindcss from '@tailwindcss/vite';
@@ -12,7 +13,11 @@ export default defineConfig({
 			logo: { src: './src/assets/window-row-light.png' },
 			favicon: '/favicon.png',
 			customCss: ['./src/styles/docs.css'],
-			components: { Footer: './src/components/Footer.astro' },
+			head: [{ tag: 'link', attrs: { rel: 'sitemap', href: '/sitemap.xml' } }],
+			components: {
+				Head: './src/components/DocsHead.astro',
+				Footer: './src/components/Footer.astro'
+			},
 			tableOfContents: false,
 			social: [
 				{
@@ -22,6 +27,17 @@ export default defineConfig({
 				}
 			],
 			sidebar: ['docs', 'docs/shortcuts', 'docs/settings']
-		})
+		}),
+		{
+			name: 'sitemap-alias',
+			hooks: {
+				// Keep the original index available for crawlers that already use it.
+				'astro:build:done': ({ dir }) =>
+					copyFile(
+						new URL('sitemap-index.xml', dir),
+						new URL('sitemap.xml', dir)
+					)
+			}
+		}
 	]
 });

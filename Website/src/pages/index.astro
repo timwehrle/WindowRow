@@ -1,11 +1,38 @@
 ---
 import { Icon } from '@astrojs/starlight/components';
 import Desktop from '../components/Desktop.astro';
+import SocialImages from '../components/SocialImages.astro';
 import Footer from '../components/Footer.astro';
 import { Image } from 'astro:assets';
 import { ChevronRight } from '@lucide/astro';
 import appIcon from '../assets/window-row-light.png';
 import '../styles/home.css';
+
+const title = 'Window Row - A scrolling window manager for Mac';
+
+const description =
+	'Window Row arranges your Mac windows side by side in a row that scrolls beyond the edge of your screen.';
+
+const structuredData = {
+	'@context': 'https://schema.org',
+	'@graph': [
+		{
+			'@type': 'WebSite',
+			name: 'Window Row',
+			url: Astro.site
+		},
+		{
+			'@type': 'SoftwareApplication',
+			name: 'Window Row',
+			url: Astro.site,
+			description,
+			applicationCategory: 'UtilitiesApplication',
+			operatingSystem: 'macOS 15 or later',
+			permissions: 'Accessibility access',
+			image: new URL('/window-row.png', Astro.site)
+		}
+	]
+};
 
 const shortcuts = [
 	['Focus the previous window', '⌃', '⌥', '←'],
@@ -26,10 +53,39 @@ const shortcuts = [
 			name="viewport"
 			content="width=device-width, initial-scale=1"
 		/>
-		<title>Window Row — A scrolling window manager for Mac</title>
+		<title>{title}</title>
 		<meta
 			name="description"
-			content="Window Row arranges your Mac windows side by side in a row that scrolls beyond the edge of your screen."
+			content={description}
+		/>
+		<meta
+			property="og:type"
+			content="website"
+		/>
+		<meta
+			property="og:site_name"
+			content="Window Row"
+		/>
+		<meta
+			property="og:title"
+			content={title}
+		/>
+		<meta
+			property="og:description"
+			content={description}
+		/>
+		<meta
+			property="og:url"
+			content={Astro.site?.href}
+		/>
+		<meta
+			name="twitter:card"
+			content="summary_large_image"
+		/>
+		<SocialImages />
+		<script
+			type="application/ld+json"
+			set:html={JSON.stringify(structuredData)}
 		/>
 		<link
 			rel="icon"
@@ -41,7 +97,7 @@ const shortcuts = [
 		/>
 		<link
 			rel="sitemap"
-			href="/sitemap-index.xml"
+			href="/sitemap.xml"
 		/>
 	</head>
 	<body class="mx-auto w-9/10 max-w-295 font-sans text-[#191a1e]">
@@ -209,7 +265,7 @@ const shortcuts = [
 					<p class="mb-3.5">
 						The first public release is in development.
 						<br />
-						Window Row requires macOS 14 or later and Accessibility access.
+						Window Row requires macOS 15 or later and Accessibility access.
 					</p>
 					<a href="https://github.com/timwehrle/WindowRow#build-from-source">
 						Build from source on GitHub

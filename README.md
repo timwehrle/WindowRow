@@ -32,7 +32,7 @@ Hold <kbd>Option</kbd> and scroll from your photos to your notes. Scroll back an
 
 ## Build from source
 
-Window Row requires macOS 14 or later. The first public release is in development.
+Window Row requires macOS 15 or later. The first public release is in development.
 
 1. Open [WindowRow.xcodeproj](WindowRow.xcodeproj) in Xcode and run the WindowRow scheme.
 2. Grant Accessibility access when prompted so Window Row can move and resize your windows.

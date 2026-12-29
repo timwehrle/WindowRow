@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://windowrow.com/sitemap-index.xml
+Sitemap: https://windowrow.com/sitemap.xml
