@@ -154,6 +154,47 @@ struct Strip {
 
         // WindowServer reports front-to-back order, which changes whenever focus moves.
         let live = Set(visible)
+        let (hadSlots, known) = syncSlots(visible, live: live, retainMissing: retainMissing)
+
+        let anchor = resolveWidths(
+            known: known, viewport: viewport, settings: settings,
+            constrainedWidth: constrainedWidth, adoptWidths: !hadSlots, initialWidth: initialWidth
+        )
+
+        if let resize {
+            let adjacent = neighbor(for: resize)
+            adjustWidths(resize, neighbor: initialLayout || adjacent == divider ? adjacent : nil)
+        }
+        let previousFocus = focus
+
+        if let drag, reorderDragged(drag, live: live, gap: settings.gap) {
+            focus = drag.id
+        } else if let focused, live.contains(focused) {
+            focus = focused
+        } else if focus.map(live.contains) != true {
+            focus = order.first
+        }
+
+        updateOffsets(gap: settings.gap)
+
+        if let anchor, offsets.indices.contains(anchor) { scroll = offsets[anchor] }
+        // Selecting a preview can reaffirm the same partially scrolled window.
+        // Ordinary polls must leave a manual pan alone.
+        if focus != previousFocus || (revealFocus && focused != nil && focus == focused) || drag != nil || end == 0 {
+            manualScroll = false
+        }
+
+        scroll = min(end, scroll)
+
+        if !manualScroll, let focus {
+            select(focus, from: scroll)
+        }
+        return self
+    }
+
+    private mutating func syncSlots(
+        _ visible: [CGWindowID], live: Set<CGWindowID>, retainMissing: (CGWindowID) -> Bool
+    ) -> (hadSlots: Bool, known: Set<CGWindowID>) {
         let hadSlots = !slots.isEmpty
         slots.removeAll { !live.contains($0) && !retainMissing($0) }
         var known = Set(slots)
@@ -167,58 +208,35 @@ struct Strip {
             }
         }
         order = slots.filter(live.contains)
+        return (hadSlots, known)
+    }
 
-        let anchor = resolveWidths(
-            known: known, viewport: viewport, settings: settings,
-            constrainedWidth: constrainedWidth, adoptWidths: !hadSlots, initialWidth: initialWidth
-        )
+    private mutating func reorderDragged(
+        _ drag: (id: CGWindowID, center: Int), live: Set<CGWindowID>, gap: Int
+    ) -> Bool {
+        guard let from = order.firstIndex(of: drag.id) else { return false }
 
-        if let resize {
-            let adjacent = neighbor(for: resize)
-            adjustWidths(resize, neighbor: initialLayout || adjacent == divider ? adjacent : nil)
+        order.remove(at: from)
+        // Measure adjacent centers without the dragged window so that a
+        // wider column crossing a narrower one cannot flip back on polling.
+        let center = drag.center + scroll
+        var start = width(of: drag.id) / 2
+        let slot = order.firstIndex { id in
+            let midpoint = start + (width(of: id) + gap) / 2
+            start += width(of: id) + gap
+            return center < midpoint
         }
-        let previousFocus = focus
+        order.insert(drag.id, at: slot ?? order.endIndex)
+        syncVisibleSlots(live: live)
+        return true
+    }
 
-        if let drag, let from = order.firstIndex(of: drag.id) {
-            order.remove(at: from)
-            // Measure adjacent centers without the dragged window so that a
-            // wider column crossing a narrower one cannot flip back on polling.
-            let center = drag.center + scroll
-            var start = width(of: drag.id) / 2
-            let slot = order.firstIndex { id in
-                let midpoint = start + (width(of: id) + settings.gap) / 2
-                start += width(of: id) + settings.gap
-                return center < midpoint
-            }
-            order.insert(drag.id, at: slot ?? order.endIndex)
-            var visibleIndex = 0
-            for index in slots.indices where live.contains(slots[index]) {
-                slots[index] = order[visibleIndex]
-                visibleIndex += 1
-            }
-            focus = drag.id
-        } else if let focused, live.contains(focused) {
-            focus = focused
-        } else if focus.map(live.contains) != true {
-            focus = order.first
+    private mutating func syncVisibleSlots(live: Set<CGWindowID>) {
+        var visibleIndex = 0
+        for index in slots.indices where live.contains(slots[index]) {
+            slots[index] = order[visibleIndex]
+            visibleIndex += 1
         }
-
-        updateOffsets(gap: settings.gap)
-
-        if let anchor, offsets.indices.contains(anchor) { scroll = offsets[anchor] }
-        end = max(0, (offsets.last ?? 0) + (order.last.map(width) ?? 0) - viewport)
-        // Selecting a preview can reaffirm the same partially scrolled window.
-        // Ordinary polls must leave a manual pan alone.
-        if focus != previousFocus || (revealFocus && focused != nil && focus == focused) || drag != nil || end == 0 {
-            manualScroll = false
-        }
-
-        scroll = min(end, scroll)
-
-        if !manualScroll, let focus {
-            select(focus, from: scroll)
-        }
-        return self
     }
 
     /// Retarget from the last drawn offset, even if a previous focus slide
@@ -334,6 +352,7 @@ struct Strip {
 
         if order.count == 1, let only = order.first {
             offsets.append(max(0, (viewport - width(of: only)) / 2))
+            end = 0
             return
         }
 
@@ -342,6 +361,7 @@ struct Strip {
             offsets.append(offset)
             offset += widths[id].map { $0 + gap } ?? defaultStep
         }
+        end = max(0, (offsets.last ?? 0) + (order.last.map(width) ?? 0) - viewport)
     }
 }
 
@@ -360,13 +380,8 @@ extension Strip {
         let live = Set(order)
         order.remove(at: from)
         order.insert(id, at: target)
-        var visibleIndex = 0
-        for index in slots.indices where live.contains(slots[index]) {
-            slots[index] = order[visibleIndex]
-            visibleIndex += 1
-        }
+        syncVisibleSlots(live: live)
         updateOffsets(gap: gap)
-        end = max(0, (offsets.last ?? 0) + (order.last.map(width) ?? 0) - viewport)
         select(id, from: scroll)
         return true
     }
@@ -378,17 +393,9 @@ extension Strip {
         autoFill = false
 
         if requestedWidth(of: id) >= viewport {
-            if let restored = previousWidths.removeValue(forKey: id) {
-                preferences[id] = restored
-            } else {
-                preferences[id] = nil
-            }
+            preferences[id] = previousWidths.removeValue(forKey: id)
         } else if !wasAutoFilled {
-            if let current = preferences[id] {
-                previousWidths[id] = current
-            } else {
-                previousWidths[id] = nil
-            }
+            previousWidths[id] = preferences[id]
             preferences[id] = .preset(100)
         }
         widths[id] = requestedWidth(of: id)
