@@ -237,13 +237,17 @@ final class WindowManager {
         }
     }
 
+    private var fallbackDisplay: CGDirectDisplayID? {
+        NSScreen.main?.displayID ?? areas.keys.min()
+    }
+
     @discardableResult
     func perform(_ action: WindowAction, on display: CGDirectDisplayID? = nil) -> Bool {
         if action == .togglePause {
             return togglePause()
         }
         guard state == .running, transition == .none, drag == nil, !areas.isEmpty,
-              let fallback = NSScreen.main?.displayID ?? areas.keys.first
+              let fallback = fallbackDisplay
         else { return false }
 
         scrolled = nil
@@ -535,7 +539,7 @@ extension WindowManager {
         while !Task.isCancelled {
             let current = NSScreen.displayAreas(padding: Double(settings.padding), gap: settings.gap)
             areas = current.isEmpty ? areas : current
-            guard let fallback = NSScreen.main?.displayID ?? areas.keys.min() else { return nil }
+            guard let fallback = fallbackDisplay else { return nil }
 
             let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
 

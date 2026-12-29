@@ -11,9 +11,7 @@ actor Desktop {
     var renderer = WindowRenderer()
     var eligibleWindows: [CGWindowID: pid_t] = [:]
     var spaces = DisplaySpaces.empty
-    var recheckAt: TimeInterval = .infinity
-    var recheckAttempts = 0
-    var recheckContext: RecheckContext?
+    private var recheck = RecheckBackoff()
     private var floating = FloatingWindows()
     private var existingWindows: Set<CGWindowID> = []
     private var heldWindow: CGWindowID?
@@ -160,13 +158,13 @@ actor Desktop {
                 strips[key]?.cycleWidth(of: id, increasing: step == .increase, settings: settings)
             }
             target = nil
-            layout(display, settings: settings, focused: id, preset: id, animated: animated)
+            layout(display, settings: settings, focused: id, mode: .preset(id), animated: animated)
         case .toggleFullWidth:
             guard let id = current else { return nil }
 
             strips[key]?.toggleFullWidth(of: id)
             target = nil
-            layout(display, settings: settings, focused: id, preset: id, animated: animated)
+            layout(display, settings: settings, focused: id, mode: .preset(id), animated: animated)
         case .center:
             guard let id = current, performCenter(id, on: display, key: key, animated: animated)
             else { return nil }
@@ -428,7 +426,7 @@ extension Desktop {
         // Focus and AX window lists can change without any WindowServer geometry change.
         request.reason.isPoll && drag == nil && request.scrolled == nil && previous == nil
             && motionDisplay == nil && !renderer.recovery.hasPending && signature == lastIdleSignature
-            && CACurrentMediaTime() < recheckAt
+            && !recheck.isPending(at: CACurrentMediaTime())
     }
 
     private func applyScan(_ scan: Scan, context: ScanApplyContext) -> Snapshot {
@@ -444,10 +442,12 @@ extension Desktop {
                 display,
                 settings: request.settings,
                 focused: focusedWindow,
-                moving: moving,
-                resize: resize,
-                revealFocus: request.reason.isSwitching,
-                switched: switchedDisplays.contains(display),
+                mode: .scan(
+                    moving: moving,
+                    resize: resize,
+                    revealFocus: request.reason.isSwitching,
+                    switched: switchedDisplays.contains(display)
+                ),
                 animated: request.animated
             )
         }
@@ -457,7 +457,7 @@ extension Desktop {
         let needsRecheck = scan.needsRecheck(
             frontmost: request.frontmost, visible: context.visible.owners, eligible: eligibleWindows
         )
-        updateRecheck(needsRecheck: needsRecheck, frontmost: request.frontmost, visible: context.visible.owners)
+        recheck.update(needsRecheck: needsRecheck, frontmost: request.frontmost, visible: context.visible.owners)
         // A newly active Space can report its windows before AX exposes them.
         // Confirm once more on the next poll even if the visible frames stay unchanged.
         lastIdleSignature = !spacesChanged && !request.reason.isSwitching
@@ -537,15 +537,36 @@ private extension Desktop {
         return FocusTarget(id: id, pid: pid)
     }
 
+    enum LayoutMode {
+        case scan(moving: CGWindowID?, resize: Strip.Resize?, revealFocus: Bool, switched: Bool)
+        case preset(CGWindowID)
+
+        var moving: CGWindowID? {
+            if case let .scan(moving, _, _, _) = self { moving } else { nil }
+        }
+
+        var resize: Strip.Resize? {
+            if case let .scan(_, resize, _, _) = self { resize } else { nil }
+        }
+
+        var preset: CGWindowID? {
+            if case let .preset(id) = self { id } else { nil }
+        }
+
+        var revealFocus: Bool {
+            if case let .scan(_, _, revealFocus, _) = self { revealFocus } else { false }
+        }
+
+        var switched: Bool {
+            if case let .scan(_, _, _, switched) = self { switched } else { false }
+        }
+    }
+
     func layout(
         _ display: CGDirectDisplayID,
         settings: Settings,
         focused: CGWindowID? = nil,
-        moving: CGWindowID? = nil,
-        resize: Strip.Resize? = nil,
-        preset: CGWindowID? = nil,
-        revealFocus: Bool = false,
-        switched: Bool = false,
+        mode: LayoutMode,
         animated: Bool
     ) {
         guard let screen = screens[display] else { return }
@@ -554,6 +575,12 @@ private extension Desktop {
         defer { performance.endInterval("Layout", interval) }
         let area = screen.viewport
         guard area.width >= 64, area.height >= 64 else { return }
+
+        let moving = mode.moving
+        let resize = mode.resize
+        let preset = mode.preset
+        let revealFocus = mode.revealFocus
+        let switched = mode.switched
 
         let key = spaceKey(for: display)
         let previousScroll = strips[key]?.order.isEmpty == false ? strips[key]?.scroll : nil

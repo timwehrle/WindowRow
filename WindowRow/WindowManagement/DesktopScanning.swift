@@ -28,43 +28,56 @@ enum ScanReason: Equatable, Sendable {
     }
 }
 
-extension Desktop {
-    struct RecheckContext: Equatable {
+struct RecheckBackoff: Equatable, Sendable {
+    private struct Context: Equatable, Sendable {
         let frontmost: pid_t?
         let owners: [CGWindowID: pid_t]
     }
 
-    func updateRecheck(
-        needsRecheck: Bool, frontmost: pid_t?, visible: [CGWindowID: pid_t], now: TimeInterval = CACurrentMediaTime()
+    private(set) var nextAttemptAt: TimeInterval = .infinity
+    private(set) var attempts = 0
+    private var context: Context?
+
+    func isPending(at now: TimeInterval) -> Bool {
+        now >= nextAttemptAt
+    }
+
+    mutating func update(
+        needsRecheck: Bool,
+        frontmost: pid_t?,
+        visible: [CGWindowID: pid_t],
+        now: TimeInterval = CACurrentMediaTime()
     ) {
         guard needsRecheck else {
-            recheckAttempts = 0
-            recheckContext = nil
-            recheckAt = .infinity
+            attempts = 0
+            context = nil
+            nextAttemptAt = .infinity
             return
         }
 
-        let context = RecheckContext(frontmost: frontmost, owners: visible)
+        let nextContext = Context(frontmost: frontmost, owners: visible)
 
-        if context != recheckContext {
-            recheckContext = context
-            recheckAttempts = 0
-            recheckAt = now + 1
+        if nextContext != context {
+            context = nextContext
+            attempts = 0
+            nextAttemptAt = now + 1
             return
         }
 
         // Only consume a retry attempt once the scheduled deadline has been reached.
-        guard now >= recheckAt else { return }
+        guard now >= nextAttemptAt else { return }
 
-        recheckAttempts += 1
-        guard recheckAttempts < 3 else {
-            recheckAt = .infinity
+        attempts += 1
+        guard attempts < 3 else {
+            nextAttemptAt = .infinity
             return
         }
 
-        recheckAt = now + TimeInterval(1 << recheckAttempts)
+        nextAttemptAt = now + TimeInterval(1 << attempts)
     }
+}
 
+extension Desktop {
     func validate(
         _ scan: Scan, spaces currentSpaces: DisplaySpaces, frames: [CGWindowID: CGRect],
         request: ScanRequest, previous: SpaceScan?

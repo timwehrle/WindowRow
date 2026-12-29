@@ -486,36 +486,44 @@ private extension FrameScheduler {
     #expect(!scan.needsRecheck(frontmost: 123, visible: [:], eligible: visible))
 }
 
-@Test func `recheck backoff only consumes attempts after scheduled deadlines`() async {
-    let desktop = Desktop()
+@Test func `recheck backoff only consumes attempts after scheduled deadlines`() {
+    var backoff = RecheckBackoff()
     let visible: [CGWindowID: pid_t] = [42: 123]
 
-    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 10)
-    #expect(await desktop.recheckAttempts == 0)
-    #expect(await desktop.recheckAt == 11)
+    backoff.update(needsRecheck: true, frontmost: 123, visible: visible, now: 10)
+    #expect(backoff.attempts == 0)
+    #expect(backoff.nextAttemptAt == 11)
+    #expect(!backoff.isPending(at: 10.9))
+    #expect(backoff.isPending(at: 11))
 
     // Unrelated scans before the deadline must not consume retries or push the deadline back.
-    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 10.2)
-    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 10.9)
-    #expect(await desktop.recheckAttempts == 0)
-    #expect(await desktop.recheckAt == 11)
+    backoff.update(needsRecheck: true, frontmost: 123, visible: visible, now: 10.2)
+    backoff.update(needsRecheck: true, frontmost: 123, visible: visible, now: 10.9)
+    #expect(backoff.attempts == 0)
+    #expect(backoff.nextAttemptAt == 11)
 
-    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 11)
-    #expect(await desktop.recheckAttempts == 1)
-    #expect(await desktop.recheckAt == 13)
+    backoff.update(needsRecheck: true, frontmost: 123, visible: visible, now: 11)
+    #expect(backoff.attempts == 1)
+    #expect(backoff.nextAttemptAt == 13)
 
-    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 13)
-    #expect(await desktop.recheckAttempts == 2)
-    #expect(await desktop.recheckAt == 17)
+    backoff.update(needsRecheck: true, frontmost: 123, visible: visible, now: 13)
+    #expect(backoff.attempts == 2)
+    #expect(backoff.nextAttemptAt == 17)
 
-    await desktop.updateRecheck(needsRecheck: true, frontmost: 123, visible: visible, now: 17)
-    #expect(await desktop.recheckAttempts == 3)
-    #expect(await desktop.recheckAt == .infinity)
+    backoff.update(needsRecheck: true, frontmost: 123, visible: visible, now: 17)
+    #expect(backoff.attempts == 3)
+    #expect(backoff.nextAttemptAt == .infinity)
+    #expect(!backoff.isPending(at: 100))
+
+    // A new context resets the backoff schedule.
+    backoff.update(needsRecheck: true, frontmost: 456, visible: visible, now: 17.5)
+    #expect(backoff.attempts == 0)
+    #expect(backoff.nextAttemptAt == 18.5)
 
     // Recovery resets the backoff state.
-    await desktop.updateRecheck(needsRecheck: false, frontmost: 123, visible: visible, now: 18)
-    #expect(await desktop.recheckAttempts == 0)
-    #expect(await desktop.recheckAt == .infinity)
+    backoff.update(needsRecheck: false, frontmost: 456, visible: visible, now: 18)
+    #expect(backoff.attempts == 0)
+    #expect(backoff.nextAttemptAt == .infinity)
 }
 
 @available(macOS 27, *)
