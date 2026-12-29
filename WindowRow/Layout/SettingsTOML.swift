@@ -277,3 +277,73 @@ private extension Settings.Shortcuts {
         return true
     }
 }
+
+actor SettingsWriter {
+    private let write: @Sendable (Settings) throws -> Void
+
+    init(write: @escaping @Sendable (Settings) throws -> Void = { try $0.save() }) {
+        self.write = write
+    }
+
+    func save(_ settings: Settings) throws {
+        try write(settings)
+    }
+}
+
+@MainActor
+final class SettingsPersistence {
+    private let writer: SettingsWriter
+    private let delay: Duration
+    private var debounceTask: Task<Void, Never>?
+    private var writeTask: Task<Void, Never>?
+    private var pending: Settings?
+
+    init(
+        delay: Duration = .milliseconds(250),
+        write: @escaping @Sendable (Settings) throws -> Void = { try $0.save() }
+    ) {
+        self.delay = delay
+        writer = SettingsWriter(write: write)
+    }
+
+    func schedule(_ settings: Settings, onResult: @escaping @MainActor (Error?) -> Void) {
+        pending = settings
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self, delay] in
+            do {
+                try await Task.sleep(for: delay)
+            } catch { return }
+            self?.drain(onResult: onResult)
+        }
+    }
+
+    func flush(onResult: @escaping @MainActor (Error?) -> Void = { _ in }) {
+        debounceTask?.cancel()
+        debounceTask = nil
+        guard pending != nil else { return }
+
+        drain(onResult: onResult)
+    }
+
+    func waitForIdle() async {
+        await debounceTask?.value
+        await writeTask?.value
+    }
+
+    private func drain(onResult: @escaping @MainActor (Error?) -> Void) {
+        guard writeTask == nil, pending != nil else { return }
+
+        writeTask = Task { [weak self, writer] in
+            while let self, let next = pending {
+                pending = nil
+                do {
+                    try await writer.save(next)
+                    onResult(nil)
+                } catch {
+                    onResult(error)
+                }
+            }
+            self?.writeTask = nil
+        }
+    }
+}

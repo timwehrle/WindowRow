@@ -14,7 +14,7 @@ struct SettingsView: View {
     @State private var selectedTab: SettingsTab = .general
     @State private var draft: Settings
     @State private var errorMessage: String?
-    @State private var saveTask: Task<Void, Never>?
+    @State private var persistence = SettingsPersistence()
 
     init(manager: WindowManager) {
         self.manager = manager
@@ -71,6 +71,8 @@ struct SettingsView: View {
     }
 
     private func applyLiveAndScheduleSave() {
+        guard draft != manager.settings else { return }
+
         do {
             try manager.applySettings(draft, persist: false)
             errorMessage = nil
@@ -78,39 +80,15 @@ struct SettingsView: View {
             errorMessage = error.localizedDescription
         }
 
-        let snapshot = draft
-        saveTask?.cancel()
-        saveTask = Task {
-            do {
-                try await Task.sleep(for: .milliseconds(250))
-            } catch { return }
-
-            await persist(snapshot)
+        persistence.schedule(draft) { error in
+            errorMessage = error?.localizedDescription
         }
     }
 
     private func flushSave() {
-        guard saveTask != nil else { return }
-
-        saveTask?.cancel()
-        saveTask = nil
-        do {
-            try draft.save()
-        } catch {
-            errorMessage = error.localizedDescription
+        persistence.flush { error in
+            errorMessage = error?.localizedDescription
         }
-    }
-
-    private func persist(_ snapshot: Settings) async {
-        do {
-            try await Task.detached(priority: .utility) {
-                try snapshot.save()
-            }.value
-            errorMessage = nil
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        saveTask = nil
     }
 
     private func resetDefaults() {

@@ -15,15 +15,13 @@ struct GeneralSettingsView: View {
             Section("Startup & Polling") {
                 Toggle("Launch at login", isOn: $launchAtLogin)
 
-                LabeledContent("Poll interval") {
-                    HStack(spacing: 8) {
-                        Text("\(draft.interval) ms")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                        Stepper("Poll interval", value: $draft.interval, in: 50 ... 60000, step: 50)
-                            .labelsHidden()
-                    }
-                }
+                StepperRow(
+                    title: "Poll interval",
+                    valueText: "\(draft.interval) ms",
+                    value: $draft.interval,
+                    range: 50 ... 60000,
+                    step: 50
+                )
             }
 
             Section("Scrolling") {

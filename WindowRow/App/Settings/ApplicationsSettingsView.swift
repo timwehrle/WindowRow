@@ -28,8 +28,10 @@ struct ApplicationsSettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear(perform: loadApplications)
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            loadApplications()
+        .task {
+            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
+                loadApplications()
+            }
         }
     }
 

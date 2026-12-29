@@ -52,6 +52,7 @@
             "App/Settings/GeneralSettingsView.swift",
             "App/Settings/LayoutSettingsView.swift",
             "App/Settings/PreferredWidthsField.swift",
+            "App/Settings/SettingControlRows.swift",
             "App/Settings/ShortcutRecorderRow.swift",
             "App/Settings/ShortcutsSettingsView.swift",
             "App/SettingsView.swift",

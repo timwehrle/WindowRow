@@ -11,25 +11,21 @@ struct LayoutSettingsView: View {
             columns
 
             Section("Spacing") {
-                LabeledContent("Gap between windows") {
-                    HStack(spacing: 8) {
-                        Text("\(draft.gap) pt")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                        Stepper("Gap", value: $draft.gap, in: 0 ... 1024, step: 2)
-                            .labelsHidden()
-                    }
-                }
+                StepperRow(
+                    title: "Gap between windows",
+                    valueText: "\(draft.gap) pt",
+                    value: $draft.gap,
+                    range: 0 ... 1024,
+                    step: 2
+                )
 
-                LabeledContent("Screen padding") {
-                    HStack(spacing: 8) {
-                        Text("\(draft.padding) pt")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                        Stepper("Screen padding", value: $draft.padding, in: 0 ... 128, step: 2)
-                            .labelsHidden()
-                    }
-                }
+                StepperRow(
+                    title: "Screen padding",
+                    valueText: "\(draft.padding) pt",
+                    value: $draft.padding,
+                    range: 0 ... 128,
+                    step: 2
+                )
             }
 
             Section {

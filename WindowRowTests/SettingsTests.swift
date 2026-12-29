@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 
 @Test func `serialized settings round-trip through parse`() throws {
@@ -160,4 +161,45 @@ import Testing
     for entry in ["'' = 'float'", "'com.apple.FaceTime' = 'unknown'", "'a' = 'tile'\n\"a\" = 'float'"] {
         #expect(throws: (any Error).self) { try Settings.parse("[applications]\n" + entry) }
     }
+}
+
+@MainActor
+@Test func `settings persistence serializes writes and coalesces updates during an in-flight save`() async throws {
+    let enteredFirst = OSAllocatedUnfairLock(initialState: false)
+    let releaseFirst = DispatchSemaphore(value: 0)
+    defer { releaseFirst.signal() }
+    let written = OSAllocatedUnfairLock(initialState: [Int]())
+
+    let persistence = SettingsPersistence(delay: .milliseconds(10)) { settings in
+        if settings.gap == 10 {
+            enteredFirst.withLock { $0 = true }
+            _ = releaseFirst.wait(timeout: .now() + 2)
+        }
+        written.withLock { $0.append(settings.gap) }
+    }
+
+    var first = Settings()
+    first.gap = 10
+    persistence.schedule(first) { _ in }
+
+    let deadline = ContinuousClock.now + .seconds(1)
+    while !enteredFirst.withLock({ $0 }), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(enteredFirst.withLock { $0 })
+
+    // Queue intermediate and final updates while the first write is still in flight.
+    var second = Settings()
+    second.gap = 20
+    persistence.schedule(second) { _ in }
+
+    var third = Settings()
+    third.gap = 30
+    persistence.schedule(third) { _ in }
+    persistence.flush()
+
+    releaseFirst.signal()
+    await persistence.waitForIdle()
+
+    #expect(written.withLock { $0 } == [10, 30])
 }
