@@ -14,4 +14,4 @@ Germany
 
 ## Contact
 
-Email [hello@timwehrle.de](mailto:hello@timwehrle.de) or use the contact form in the footer of [timwehrle.de](https://timwehrle.de/).
+Email [hello@windowrow.com](mailto:hello@windowrow.com) or use the contact form in the footer of [timwehrle.de](https://timwehrle.de/).

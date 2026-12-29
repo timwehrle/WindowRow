@@ -5,7 +5,7 @@ prev: false
 next: false
 ---
 
-Tim Wehrle is responsible for data processing on windowrow.com. Contact me at [hello@timwehrle.de](mailto:hello@timwehrle.de) or by post at Senefelderstraße 37A, 70176 Stuttgart, Germany.
+Tim Wehrle is responsible for data processing on windowrow.com. Contact me at [hello@windowrow.com](mailto:hello@windowrow.com) or by post at Senefelderstraße 37A, 70176 Stuttgart, Germany.
 
 ## Hosting and updates
 
@@ -33,7 +33,7 @@ I use your email address and message to answer your request. For contract enquir
 
 ## Your rights
 
-You can request access, correction, erasure, restriction, or a portable copy of your data where applicable. Email [hello@timwehrle.de](mailto:hello@timwehrle.de) to exercise these rights.
+You can request access, correction, erasure, restriction, or a portable copy of your data where applicable. Email [hello@windowrow.com](mailto:hello@windowrow.com) to exercise these rights.
 
 **You may object to processing based on legitimate interests for reasons relating to your particular situation.**
 
