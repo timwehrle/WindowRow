@@ -116,6 +116,7 @@ struct DisplaySpaces: Sendable {
 struct SpaceScan: Sendable {
     private let members: [SpaceKey: Set<CGWindowID>]
     private let frames: [CGWindowID: CGRect]
+    private let screens: [CGDirectDisplayID: DisplayArea]
     private let focus: CGWindowID?
     private let matches: Int
 
@@ -124,6 +125,7 @@ struct SpaceScan: Sendable {
         spaces: DisplaySpaces,
         groups: [CGDirectDisplayID: [CGWindowID]],
         frames: [CGWindowID: CGRect] = [:],
+        screens: [CGDirectDisplayID: DisplayArea] = [:],
         focus: CGWindowID? = nil,
         previous: SpaceScan? = nil
     ) {
@@ -132,9 +134,12 @@ struct SpaceScan: Sendable {
         })
         let managed = Set(groups.values.joined())
         self.frames = frames.filter { managed.contains($0.key) }
+        self.screens = screens
         self.focus = focus
 
-        if let previous, previous.members == members, previous.frames == self.frames, previous.focus == focus {
+        if let previous, previous.members == members, previous.frames == self.frames,
+           previous.screens == screens, previous.focus == focus
+        {
             matches = previous.matches + 1
         } else {
             matches = 1

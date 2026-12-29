@@ -443,7 +443,7 @@ extension Desktop {
 
         let sample = SpaceScan(
             displays: displays, spaces: currentSpaces, groups: scan.groups,
-            frames: frames, focus: scan.focus.window(), previous: previous
+            frames: frames, screens: request.screens, focus: scan.focus.window(), previous: previous
         )
 
         if sample.needsConfirmation(
@@ -474,7 +474,8 @@ extension Desktop {
         groups = floating.tiledGroups(
             scan.groups, visible: visible, rules: visible.applicationRules(request.settings.applications),
             toggle: request.toggleFloating ? scan.focus.window() : nil,
-            placements: renderer.placements
+            placements: renderer.placements,
+            screens: request.screens
         )
         let candidate = scan.focus.window(fallback: focusedWindow)
         let focused: CGWindowID? = candidate.flatMap { id in

@@ -465,10 +465,8 @@ extension WindowManager {
         }
         guard navigation == nil, activation == nil else { return }
 
-        let padding = Double(settings.padding)
-
         if let refresh {
-            return refresh(padding)
+            return refresh(Double(settings.padding))
         }
 
         if NSEvent.pressedMouseButtons & 1 == 0 {
@@ -481,7 +479,7 @@ extension WindowManager {
             return
         }
 
-        areas = NSScreen.displayAreas(padding: padding, gap: settings.gap)
+        areas = NSScreen.displayAreas(padding: Double(settings.padding), gap: settings.gap)
         guard !areas.isEmpty else { return }
 
         let settled = displayLink == nil ? scrolled : nil
@@ -533,6 +531,8 @@ extension WindowManager {
         let quickAttempts = 8
         var attempts = 0
         while !Task.isCancelled {
+            let current = NSScreen.displayAreas(padding: Double(settings.padding), gap: settings.gap)
+            areas = current.isEmpty ? areas : current
             guard let fallback = NSScreen.main?.displayID ?? areas.keys.min() else { return nil }
 
             let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier

@@ -129,6 +129,29 @@ private let desktopSpaces = DisplaySpaces(
     }
 }
 
+@Test func `changing visible display areas during a Space switch delays confirmation`() {
+    let bounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let fullscreen = DisplayArea(bounds: bounds, viewport: CGRect(x: 12, y: 12, width: 1488, height: 958))
+    let desktop = DisplayArea(bounds: bounds, viewport: CGRect(x: 12, y: 44, width: 1488, height: 850))
+    let ids: [CGDirectDisplayID: [CGWindowID]] = [1: [1]]
+    let first = SpaceScan(displays: [1], spaces: desktopSpaces, groups: ids, screens: [1: fullscreen])
+    let changed = SpaceScan(
+        displays: [1], spaces: desktopSpaces, groups: ids, screens: [1: desktop], previous: first
+    )
+    let confirmed = SpaceScan(
+        displays: [1], spaces: desktopSpaces, groups: ids, screens: [1: desktop], previous: changed
+    )
+    #expect(first.needsConfirmation(
+        committed: desktopSpaces, strips: [:], switching: true, stillAssigned: { _, _ in false }
+    ))
+    #expect(changed.needsConfirmation(
+        committed: desktopSpaces, strips: [:], switching: true, stillAssigned: { _, _ in false }
+    ))
+    #expect(!confirmed.needsConfirmation(
+        committed: desktopSpaces, strips: [:], switching: true, stillAssigned: { _, _ in false }
+    ))
+}
+
 @Test func `temporary Space lookup failure cannot replace a known Space with zero`() {
     #expect(!DisplaySpaces.empty.isComplete(comparedTo: desktopSpaces, displays: [1, 2]))
     #expect(DisplaySpaces.empty.isComplete(comparedTo: .empty, displays: [1]))

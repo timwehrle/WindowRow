@@ -108,3 +108,55 @@ private func desktopWindows() -> WindowInventory {
         #expect(!placement.prefersFloating)
     }
 }
+
+@Test func `automatic floating clears when viewport height changes and never floats parked windows`() {
+    let bounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let fullscreenArea = DisplayArea(bounds: bounds, viewport: CGRect(x: 12, y: 12, width: 1488, height: 958))
+    let desktopArea = DisplayArea(bounds: bounds, viewport: CGRect(x: 12, y: 44, width: 1488, height: 850))
+    let onScreen = CGRect(x: 12, y: 44, width: 738, height: 850)
+    let parked = CGRect(x: bounds.maxX - 1, y: 44, width: 738, height: 850)
+
+    var onScreenPlacement = WindowPlacement(frame: onScreen)
+    var parkedPlacement = WindowPlacement(frame: parked)
+    let staleTarget = CGRect(x: 12, y: 12, width: 738, height: 958)
+    for step in 1 ... 2 {
+        _ = onScreenPlacement.move(
+            to: staleTarget, now: Double(step), setSize: { _ in .success }, setPosition: { _ in .success }
+        )
+        onScreenPlacement.observe(onScreen)
+        _ = parkedPlacement.move(
+            to: staleTarget, now: Double(step), setSize: { _ in .success }, setPosition: { _ in .success }
+        )
+        parkedPlacement.observe(parked)
+    }
+
+    var floating = FloatingWindows()
+    let visible = desktopWindows()
+    let placements: [CGWindowID: WindowPlacement] = [1: onScreenPlacement, 2: parkedPlacement]
+
+    // Parked window is never auto-floated; on-screen window auto-floats against the stale viewport.
+    let stale = floating.tiledGroups(
+        [1: [1, 2]], visible: visible, rules: [:], toggle: nil,
+        placements: placements, screens: [1: fullscreenArea]
+    )
+    #expect(stale[1] == [2])
+
+    // Once the desktop viewport settles, the automatic override clears and retiles window 1.
+    let settled = floating.tiledGroups(
+        [1: [1, 2]], visible: visible, rules: [:], toggle: nil,
+        placements: placements, screens: [1: desktopArea]
+    )
+    #expect(settled[1] == [1, 2])
+
+    // A manual toggle stays floating even when the viewport height changes.
+    let manual = floating.tiledGroups(
+        [1: [1, 2]], visible: visible, rules: [:], toggle: 1,
+        placements: placements, screens: [1: desktopArea]
+    )
+    #expect(manual[1] == [2])
+    let afterChange = floating.tiledGroups(
+        [1: [1, 2]], visible: visible, rules: [:], toggle: nil,
+        placements: placements, screens: [1: fullscreenArea]
+    )
+    #expect(afterChange[1] == [2])
+}

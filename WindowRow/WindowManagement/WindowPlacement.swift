@@ -26,7 +26,15 @@ struct WindowPlacement {
     }
 
     var prefersFloating: Bool {
+        prefersFloating(forHeight: nil)
+    }
+
+    func prefersFloating(forHeight targetHeight: CGFloat?) -> Bool {
         guard let resize else { return false }
+
+        if let targetHeight, abs(resize.target.height - targetHeight) > 1 {
+            return false
+        }
 
         // Allow terminal cell rounding. A fixed height must survive two
         // identical requests before we give up on filling the column.
