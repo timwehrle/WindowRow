@@ -6,28 +6,81 @@ const { showPagination = true } = Astro.props;
 ---
 
 {showPagination && <Footer />}
-<div class="legal" data-pagefind-ignore>
+<div
+	class="legal"
+	data-pagefind-ignore
+>
 	<span>© {new Date().getFullYear()} Tim Wehrle</span>
-	<nav class="flex flex-wrap items-center gap-x-5 gap-y-1" aria-label="Legal">
+	<nav
+		class="flex flex-wrap items-center gap-x-5 gap-y-1"
+		aria-label="Legal"
+	>
 		<a href="/imprint/">Imprint</a>
 		<a href="/privacy/">Privacy</a>
-		<button class="gap-[.35rem]" id="analytics" popovertarget="analytics-popup" hidden>
-			<Icon name="setting" size="1rem" /> Privacy settings
+		<button
+			class="gap-[.35rem]"
+			id="analytics"
+			popovertarget="analytics-popup"
+			hidden
+		>
+			<Icon
+				name="setting"
+				size="1rem"
+			/>{' '}
+			Privacy settings
 		</button>
 	</nav>
-	<section id="analytics-popup" popover aria-labelledby="analytics-title">
-		<div class="flex items-center gap-2 text-[length:var(--sl-text-base)] text-ink">
-			<img src="/favicon.png" alt="" width="24" height="24" />
+	<section
+		id="analytics-popup"
+		popover
+		aria-labelledby="analytics-title"
+	>
+		<div class="flex items-center gap-2 text-(length:--sl-text-base) text-ink">
+			<img
+				src="/favicon.png"
+				alt=""
+				width="24"
+				height="24"
+			/>
 			<strong id="analytics-title">Website analytics</strong>
-			<button class="close" aria-label="Close" popovertarget="analytics-popup" popovertargetaction="hide">
-				<Icon name="close" size="1rem" />
+			<button
+				class="close"
+				aria-label="Close"
+				popovertarget="analytics-popup"
+				popovertargetaction="hide"
+			>
+				<Icon
+					name="close"
+					size="1rem"
+				/>
 			</button>
 		</div>
-		<p class="mt-[.6rem]">Share page views, referrals and device details to help improve these docs? <a class="text-link underline-offset-[.16em]" href="/privacy/#optional-analytics">Privacy details</a></p>
-		<p class="mt-[.6rem] empty:mt-0" role="status"></p>
+		<p class="mt-[.6rem]">
+			Share page views, referrals and device details to help improve these docs?{' '}
+			<a
+				class="text-link underline-offset-[.16em]"
+				href="/privacy/#optional-analytics"
+			>
+				Privacy details
+			</a>
+		</p>
+		<p
+			class="mt-[.6rem] empty:mt-0"
+			role="status"
+		></p>
 		<div class="choices flex items-center gap-2">
-			<button type="button" value="decline">Decline</button>
-			<button type="button" value="allow">Allow</button>
+			<button
+				type="button"
+				value="decline"
+			>
+				Decline
+			</button>
+			<button
+				type="button"
+				value="allow"
+			>
+				Allow
+			</button>
 		</div>
 	</section>
 </div>
@@ -39,53 +92,82 @@ const { showPagination = true } = Astro.props;
 	function choice(): 'allow' | 'decline' | null {
 		try {
 			const stored = JSON.parse(localStorage.getItem(key) ?? 'null');
-			if (stored && stored.expires <= Date.now()) localStorage.removeItem(key);
-			if (stored?.expires > Date.now() && (stored.value === 'allow' || stored.value === 'decline')) {
+
+			if (stored && stored.expires <= Date.now()) {
+				localStorage.removeItem(key);
+			}
+
+			if (
+				stored?.expires > Date.now() &&
+				(stored.value === 'allow' || stored.value === 'decline')
+			) {
 				return stored.value;
 			}
 		} catch {
 			// Storage may be unavailable in private browsing.
 		}
+
 		return null;
 	}
 
 	function setupAnalytics(section: HTMLElement) {
 		const status = section.querySelector('[role=status]')!;
 		const allow = section.querySelector<HTMLButtonElement>('[value="allow"]')!;
-		const decline = section.querySelector<HTMLButtonElement>('[value="decline"]')!;
+
+		const decline =
+			section.querySelector<HTMLButtonElement>('[value="decline"]')!;
+
 		const settings = document.getElementById('analytics')!;
+
 		settings.hidden = false;
 
 		// The privacy notice links directly to the same controls as the footer.
-		document.querySelector('a[href="#analytics"]')?.addEventListener('click', (event) => {
-			event.preventDefault();
-			section.showPopover();
-			section.querySelector('button')?.focus();
-		});
+		document
+			.querySelector('a[href="#analytics"]')
+			?.addEventListener('click', (event) => {
+				event.preventDefault();
+				section.showPopover();
+				section.querySelector('button')?.focus();
+			});
 
 		if (navigator.doNotTrack === '1') {
-			status.textContent = 'Website analytics is off because Do Not Track is enabled.';
+			status.textContent =
+				'Website analytics is off because Do Not Track is enabled.';
 			allow.hidden = decline.hidden = true;
+
 			return;
 		}
 
 		function update() {
 			const value = choice();
+
 			allow.hidden = value === 'allow';
 			decline.hidden = value === 'decline';
 			decline.textContent = value === 'allow' ? 'Withdraw consent' : 'Decline';
-			status.textContent = value ? `Analytics is ${value === 'allow' ? 'on' : 'off'}.` : '';
-			if (value === 'allow') loadUmami();
+			status.textContent = value
+				? `Analytics is ${value === 'allow' ? 'on' : 'off'}.`
+				: '';
+
+			if (value === 'allow') {
+				loadUmami();
+			}
 		}
 
 		function loadUmami() {
-			if (location.hostname !== 'windowrow.com' || document.querySelector('script[data-website-id]')) return;
+			if (
+				location.hostname !== 'windowrow.com' ||
+				document.querySelector('script[data-website-id]')
+			) {
+				return;
+			}
 
 			// Check again for expiry or withdrawal in another tab before each event.
 			Object.assign(window, {
-				windowRowBeforeSend: (_type: string, payload: unknown) => choice() === 'allow' ? payload : null,
+				windowRowBeforeSend: (_type: string, payload: unknown) =>
+					choice() === 'allow' ? payload : null
 			});
 			const script = document.createElement('script');
+
 			script.defer = true;
 			script.src = 'https://analytics.timwehrle.de/app.js';
 			script.dataset.websiteId = '504459b5-6cb4-435e-a397-3e1202017c44';
@@ -98,23 +180,41 @@ const { showPagination = true } = Astro.props;
 		for (const button of [allow, decline]) {
 			button.addEventListener('click', () => {
 				try {
-					localStorage.setItem(key, JSON.stringify({ value: button.value, expires: Date.now() + lifetime }));
+					localStorage.setItem(
+						key,
+						JSON.stringify({
+							value: button.value,
+							expires: Date.now() + lifetime
+						})
+					);
 				} catch {
-					status.textContent = 'Could not save your choice. Check your browser’s site storage settings.';
+					status.textContent =
+						'Could not save your choice. Check your browser’s site storage settings.';
+
 					return;
 				}
+
 				update();
 				section.hidePopover();
 			});
 		}
+
 		window.addEventListener('storage', (event) => {
-			if (event.key === key || event.key === null) update();
+			if (event.key === key || event.key === null) {
+				update();
+			}
 		});
 		window.addEventListener('pageshow', update);
 		update();
-		if (!choice() && location.pathname.startsWith('/docs/')) section.showPopover();
+
+		if (!choice() && location.pathname.startsWith('/docs/')) {
+			section.showPopover();
+		}
 	}
 
 	const section = document.getElementById('analytics-popup');
-	if (section) setupAnalytics(section);
+
+	if (section) {
+		setupAnalytics(section);
+	}
 </script>

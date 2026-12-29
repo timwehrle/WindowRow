@@ -1,7 +1,7 @@
 /* Starlight supplies its own reset. Only the standalone homepage needs Preflight. */
 @layer starlight, theme, base, components, utilities;
-@import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
 @source "../components/Footer.astro";
 
 @theme {
@@ -42,7 +42,8 @@
 		@apply outline-2 outline-offset-2 outline-accent;
 	}
 
-	.legal nav :is(a, button):hover, .legal p a:hover {
+	.legal nav :is(a, button):hover,
+	.legal p a:hover {
 		@apply text-link underline underline-offset-[.2em];
 	}
 

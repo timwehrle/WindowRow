@@ -14,8 +14,14 @@ export default defineConfig({
 			customCss: ['./src/styles/docs.css'],
 			components: { Footer: './src/components/Footer.astro' },
 			tableOfContents: false,
-			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/timwehrle/WindowRow' }],
-			sidebar: ['docs', 'docs/shortcuts', 'docs/settings'],
-		}),
-	],
+			social: [
+				{
+					icon: 'github',
+					label: 'GitHub',
+					href: 'https://github.com/timwehrle/WindowRow'
+				}
+			],
+			sidebar: ['docs', 'docs/shortcuts', 'docs/settings']
+		})
+	]
 });

@@ -1,5 +1,5 @@
-@import "./shared.css";
-@import "tailwindcss/preflight.css" layer(base);
+@import './shared.css';
+@import 'tailwindcss/preflight.css' layer(base);
 @source "../pages/index.astro";
 @source "../components/Desktop.astro";
 
@@ -21,7 +21,7 @@
 		--sl-color-hairline-shade: #15255318;
 		--sl-color-bg-nav: #fffffff5;
 		--sl-shadow-md: 0 8px 36px #0002;
-		--sl-text-sm: .9rem;
+		--sl-text-sm: 0.9rem;
 		--sl-text-base: 1rem;
 	}
 
@@ -68,7 +68,10 @@
 
 	.window {
 		@apply h-[28em] w-[48em] flex-none cursor-pointer overflow-hidden rounded-[1.45em];
-		box-shadow: 0 1.5em 3em #07113545, 0 .25em .6em #07113530, 0 0 0 1px #0002;
+		box-shadow:
+			0 1.5em 3em #07113545,
+			0 0.25em 0.6em #07113530,
+			0 0 0 1px #0002;
 	}
 
 	.window.selected {
