@@ -20,6 +20,7 @@
     },
   ],
   "files": [
+    { "path": "Justfile" },
     { "kind": "folder", "path": ".github" },
     { "path": "LICENSE" },
     { "path": ".gitignore" },
