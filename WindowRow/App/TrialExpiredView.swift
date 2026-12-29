@@ -3,6 +3,7 @@ import SwiftUI
 struct TrialExpiredView: View {
     let license: LicenseController
     let onEnterLicense: () -> Void
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -22,8 +23,11 @@ struct TrialExpiredView: View {
             .foregroundStyle(.secondary)
 
             HStack(spacing: 12) {
-                Button("Enter License…", action: onEnterLicense)
-                    .buttonStyle(.bordered)
+                Button("Enter License…") {
+                    onEnterLicense()
+                    openSettings()
+                }
+                .buttonStyle(.bordered)
 
                 if let checkoutURL = license.configuration.checkoutURL {
                     Button("Buy Window Row") { openURL(checkoutURL) }

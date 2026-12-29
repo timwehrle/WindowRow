@@ -12,13 +12,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     #endif
 
     @ObservationIgnored private var setupWindow: NSWindow?
+    @ObservationIgnored private var trialExpiredWindow: NSWindow?
     @ObservationIgnored private var accessCheck: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if WINDOWROW_DISTRIBUTION
+            let missingKeys = license.configuration.missingDistributionKeys
+            precondition(
+                missingKeys.isEmpty,
+                "Missing required Polar Info.plist keys for distribution build: \(missingKeys.joined(separator: ", "))"
+            )
+        #endif
+
         manager.indicator.logo = WindowRowApp.logo
+        manager.authorizeStart = { [weak self] in
+            guard let self else { return true }
+
+            if !license.allowsWindowManagement {
+                showTrialExpired()
+                return false
+            }
+            return true
+        }
+
+        license.onAccessLost = { [weak self] in
+            guard let self else { return }
+
+            manager.pause()
+            showTrialExpired()
+        }
+        license.onAccessGranted = { [weak self] in
+            guard let self else { return }
+
+            trialExpiredWindow?.close()
+
+            if manager.hasAccess, manager.state != .running {
+                start()
+            }
+        }
+        license.start()
         observeSystemEvents()
 
-        if manager.hasAccess {
+        if !license.allowsWindowManagement {
+            showTrialExpired()
+        } else if manager.hasAccess {
             start()
         } else {
             showSetup()
@@ -94,11 +131,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func refresh() {
+        license.handleSystemWake()
         manager.desktopChanged()
     }
 
     func start() {
         guard manager.state != .starting, manager.state != .running else { return }
+        guard license.allowsWindowManagement else {
+            showTrialExpired()
+            return
+        }
 
         accessCheck?.cancel()
         Task {
@@ -106,10 +148,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
             if manager.state == .running {
                 setupWindow?.close()
+                trialExpiredWindow?.close()
+                license.recordAccessibilitySetupCompleted()
+            } else if !license.allowsWindowManagement {
+                showTrialExpired()
             } else {
                 showSetup()
             }
         }
+    }
+
+    func showTrialExpired() {
+        if trialExpiredWindow == nil {
+            let view = TrialExpiredView(license: license) { [weak self] in
+                guard let self else { return }
+
+                trialExpiredWindow?.close()
+                requestedSettingsTab = .license
+                NSApp.activate()
+            }
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.delegate = self
+            window.title = "Window Row"
+            window.styleMask = [.titled, .closable]
+            window.isReleasedWhenClosed = false
+            window.center()
+            trialExpiredWindow = window
+        }
+
+        NSApp.activate()
+        trialExpiredWindow?.makeKeyAndOrderFront(nil)
     }
 
     func showSetup() {
@@ -147,12 +215,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === trialExpiredWindow {
+            trialExpiredWindow = nil
+            return
+        }
         accessCheck?.cancel()
         accessCheck = nil
         setupWindow = nil
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        license.stop()
         manager.shutdown()
     }
 }

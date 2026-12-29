@@ -62,6 +62,7 @@ final class WindowManager {
     @ObservationIgnored private let dragMonitor = DragMonitor()
 
     @ObservationIgnored private let trusted: () -> Bool
+    @ObservationIgnored var authorizeStart: () -> Bool = { true }
     @ObservationIgnored private let refresh: ((Double) -> Void)?
     @ObservationIgnored private let frontmostPID: () -> pid_t?
     @ObservationIgnored private let missionControlActive: @Sendable ([CGDirectDisplayID: DisplayArea]) -> Bool?
@@ -87,7 +88,7 @@ final class WindowManager {
     var hasAccess: Bool { trusted() }
 
     func start() async {
-        guard state != .running, state != .starting else { return }
+        guard state != .running, state != .starting, authorizeStart() else { return }
         guard hasAccess else {
             state = .setup
             return

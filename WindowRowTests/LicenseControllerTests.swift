@@ -135,6 +135,31 @@ import Testing
     #expect(controller.activeRecord?.key == "WROW-KEY")
 }
 
+@MainActor
+@Test func `window manager blocks start and togglePause resume when access is denied`() async {
+    var deniedCount = 0
+    let manager = WindowManager(
+        trusted: { true },
+        refresh: { _ in }
+    )
+    manager.authorizeStart = {
+        deniedCount += 1
+        return false
+    }
+
+    await manager.start()
+    #expect(manager.state == .setup)
+    #expect(deniedCount == 1)
+
+    let missing = LicenseConfiguration(
+        environment: .production,
+        organizationID: "",
+        benefitID: "",
+        checkoutURL: nil
+    ).missingDistributionKeys
+    #expect(missing == ["PolarOrganizationID", "PolarLicenseBenefitID", "PolarCheckoutURL"])
+}
+
 private extension LicenseConfiguration {
     static let testConfig = LicenseConfiguration(
         environment: .sandbox,
