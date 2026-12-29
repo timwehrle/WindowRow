@@ -78,6 +78,30 @@ struct RecheckBackoff: Equatable, Sendable {
 }
 
 extension Desktop {
+    enum ScanResult {
+        case missionControl
+        case retry(SpaceScan?)
+        case ready(Snapshot)
+    }
+
+    struct Snapshot {
+        let presentation: StripPresentation
+        let motion: CGDirectDisplayID?
+        let target: FocusTarget?
+        let ring: FocusRing?
+    }
+
+    struct ScanRequest: Sendable {
+        let screens: [CGDirectDisplayID: DisplayArea]
+        let frontmost: pid_t?
+        let fallback: CGDirectDisplayID
+        let reason: ScanReason
+        let settings: Settings
+        let drag: Drag?
+        let scrolled: CGDirectDisplayID?
+        let animated: Bool
+    }
+
     func validate(
         _ scan: Scan, spaces currentSpaces: DisplaySpaces, frames: [CGWindowID: CGRect],
         request: ScanRequest, previous: SpaceScan?

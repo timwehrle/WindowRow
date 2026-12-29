@@ -59,9 +59,7 @@ final class WindowManager {
     @ObservationIgnored private var scrollDisplay: CGDirectDisplayID?
     @ObservationIgnored private var areas: [CGDirectDisplayID: DisplayArea] = [:]
 
-    @ObservationIgnored private var monitor: Any?
-    @ObservationIgnored private var drag: Drag?
-    @ObservationIgnored private var lastUpdate = 0.0
+    @ObservationIgnored private let dragMonitor = DragMonitor()
 
     @ObservationIgnored private let trusted: () -> Bool
     @ObservationIgnored private let refresh: ((Double) -> Void)?
@@ -119,11 +117,13 @@ final class WindowManager {
         )
 
         if refresh == nil {
-            monitor = NSEvent.addGlobalMonitorForEvents(
-                matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
-            ) { [weak self] event in
-                self?.handleMouse(event)
-            }
+            dragMonitor.start(
+                canTrack: { [weak self] in self?.transition == .none },
+                windowUnderPointer: { [weak self] in self?.focusPanel.windowUnderPointer() ?? 0 },
+                onBeginOrEnd: { [weak self] in self?.cancelWork() },
+                onDrag: { [weak self] in self?.focusPanel.clear() },
+                onUpdate: { [weak self] in self?.update() }
+            )
             missionControl.start(
                 onEnter: { [weak self] in self?.missionControlEntered() },
                 onExit: { [weak self] in self?.missionControlExited() }
@@ -257,7 +257,7 @@ final class WindowManager {
         if action == .togglePause {
             return togglePause()
         }
-        guard state == .running, transition == .none, drag == nil, !areas.isEmpty,
+        guard state == .running, transition == .none, !dragMonitor.isActive, !areas.isEmpty,
               let fallback = fallbackDisplay
         else { return false }
 
@@ -289,7 +289,7 @@ final class WindowManager {
     }
 
     func scroll(at point: CGPoint, sample: ScrollGesture.Sample) -> Bool {
-        guard state == .running, transition == .none, drag == nil,
+        guard state == .running, transition == .none, !dragMonitor.isActive,
               let display = areas.first(where: { $0.value.bounds.contains(point) })?.key
         else { return false }
 
@@ -382,7 +382,7 @@ extension WindowManager {
         frameLoop.clearScrolledDisplay()
         guard state == .running, transition == .none else { return }
 
-        if refresh == nil, drag == nil, navigation == nil, worker == nil, let frontmost {
+        if refresh == nil, !dragMonitor.isActive, navigation == nil, worker == nil, let frontmost {
             // Coalesce duplicate activation + AX focus notifications into one fast lookup
             // and allow retargeting an ongoing focus slide without a full desktop scan.
             focusLookup?.cancel()
@@ -454,7 +454,7 @@ extension WindowManager {
     private func beginTransition(_ next: Transition) {
         focusPanel.beginTransition()
         cancelWork()
-        drag = nil
+        dragMonitor.clear()
         transition = next
 
         if next == .space { update(reason: .spaceChanged) }
@@ -495,9 +495,7 @@ extension WindowManager {
             return refresh(Double(settings.padding))
         }
 
-        if NSEvent.pressedMouseButtons & 1 == 0 {
-            drag?.held = false
-        }
+        dragMonitor.syncMouseState()
 
         // Coalesce bursts, preserving the highest-priority intent.
         // Discard a redundant poll while a scan or focus lookup is already running.
@@ -514,10 +512,11 @@ extension WindowManager {
         guard !areas.isEmpty else { return }
 
         let settled = frameLoop.settledScrollDisplay
-        let task = Task { [weak self, drag] in
+        let activeDrag = dragMonitor.drag
+        let task = Task { [weak self] in
             guard let self else { return }
 
-            let snapshot = await scan(drag: drag, settled: settled, reason: effectiveReason)
+            let snapshot = await scan(drag: activeDrag, settled: settled, reason: effectiveReason)
             guard !Task.isCancelled else { return }
 
             if let snapshot {
@@ -527,11 +526,8 @@ extension WindowManager {
             drainPending()
         }
 
-        worker = (task, effectiveReason.isInterruptible && drag == nil)
-
-        if drag?.held == false {
-            drag = nil
-        }
+        worker = (task, effectiveReason.isInterruptible && activeDrag == nil)
+        dragMonitor.finishReleasedDrag()
     }
 
     private func drainPending() {
@@ -627,27 +623,6 @@ extension WindowManager {
         }
     }
 
-    private func handleMouse(_ event: NSEvent) {
-        guard transition == .none else { return }
-
-        switch event.type {
-        case .leftMouseDown:
-            cancelWork()
-            drag = Drag.begin(at: event.timestamp, windowNumber: focusPanel.windowUnderPointer())
-            lastUpdate = 0
-        case .leftMouseUp where drag != nil:
-            cancelWork()
-            drag?.held = false
-            update()
-        case .leftMouseDragged where drag != nil && event.timestamp - lastUpdate >= 0.05:
-            focusPanel.clear()
-            drag?.didDrag = true
-            lastUpdate = event.timestamp
-            update()
-        default: break
-        }
-    }
-
     private func cancelWork() {
         frameLoop.cancel()
         activation?.cancel()
@@ -684,12 +659,7 @@ extension WindowManager {
             input.stop()
         }
         scrollEnabled = false
-
-        if let monitor {
-            NSEvent.removeMonitor(monitor)
-        }
-        monitor = nil
-        drag = nil
+        dragMonitor.stop()
         indicator.clear()
         state = .paused
 

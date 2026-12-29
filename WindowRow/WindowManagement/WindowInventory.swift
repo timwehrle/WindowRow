@@ -37,6 +37,72 @@ struct Drag: Sendable {
     }
 }
 
+@MainActor
+final class DragMonitor {
+    private var monitor: Any?
+    private(set) var drag: Drag?
+    private var lastUpdate = 0.0
+
+    var isActive: Bool { drag != nil }
+
+    func start(
+        canTrack: @escaping () -> Bool,
+        windowUnderPointer: @escaping () -> Int,
+        onBeginOrEnd: @escaping () -> Void,
+        onDrag: @escaping () -> Void,
+        onUpdate: @escaping () -> Void
+    ) {
+        stop()
+        monitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
+        ) { [weak self] event in
+            guard let self, canTrack() else { return }
+
+            switch event.type {
+            case .leftMouseDown:
+                onBeginOrEnd()
+                drag = Drag.begin(at: event.timestamp, windowNumber: windowUnderPointer())
+                lastUpdate = 0
+            case .leftMouseUp where drag != nil:
+                onBeginOrEnd()
+                drag?.held = false
+                onUpdate()
+            case .leftMouseDragged where drag != nil && event.timestamp - lastUpdate >= 0.05:
+                onDrag()
+                drag?.didDrag = true
+                lastUpdate = event.timestamp
+                onUpdate()
+            default:
+                break
+            }
+        }
+    }
+
+    func syncMouseState() {
+        if NSEvent.pressedMouseButtons & 1 == 0 {
+            drag?.held = false
+        }
+    }
+
+    func finishReleasedDrag() {
+        if drag?.held == false {
+            drag = nil
+        }
+    }
+
+    func clear() {
+        drag = nil
+    }
+
+    func stop() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        monitor = nil
+        drag = nil
+    }
+}
+
 func currentWindowFrame(_ id: CGWindowID) -> CGRect? {
     let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
     return info?.first.flatMap(windowFrame)

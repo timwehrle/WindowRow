@@ -315,30 +315,6 @@ actor Desktop {
 // MARK: - Desktop scans
 
 extension Desktop {
-    enum ScanResult {
-        case missionControl
-        case retry(SpaceScan?)
-        case ready(Snapshot)
-    }
-
-    struct Snapshot {
-        let presentation: StripPresentation
-        let motion: CGDirectDisplayID?
-        let target: FocusTarget?
-        let ring: FocusRing?
-    }
-
-    struct ScanRequest: Sendable {
-        let screens: [CGDirectDisplayID: DisplayArea]
-        let frontmost: pid_t?
-        let fallback: CGDirectDisplayID
-        let reason: ScanReason
-        let settings: Settings
-        let drag: Drag?
-        let scrolled: CGDirectDisplayID?
-        let animated: Bool
-    }
-
     func tile(_ request: ScanRequest, previous: SpaceScan?) -> ScanResult? {
         guard !Task.isCancelled, renderer.prepareScan() else { return .retry(previous) }
 
@@ -576,22 +552,16 @@ private extension Desktop {
         let area = screen.viewport
         guard area.width >= 64, area.height >= 64 else { return }
 
-        let moving = mode.moving
-        let resize = mode.resize
-        let preset = mode.preset
-        let revealFocus = mode.revealFocus
-        let switched = mode.switched
-
         let key = spaceKey(for: display)
         let previousScroll = strips[key]?.order.isEmpty == false ? strips[key]?.scroll : nil
-        let previousOffsets = animated && !switched && preset == nil && resize == nil
+        let previousOffsets = animated && !mode.switched && mode.preset == nil && mode.resize == nil
             ? stripOffsets(for: display, key: key) : [:]
         let visible = orderedWindows(for: display, key: key)
-        let target = moving.flatMap { id in renderer.placements[id].map { (id, Int($0.frame.midX - area.minX)) } }
+        let target = mode.moving.flatMap { id in renderer.placements[id].map { (id, Int($0.frame.midX - area.minX)) } }
         let strip = strips[key, default: Strip()].arrange(
             visible,
-            focused: focused, revealFocus: revealFocus,
-            viewport: Int(area.width), settings: settings, drag: target, resize: resize,
+            focused: focused, revealFocus: mode.revealFocus,
+            viewport: Int(area.width), settings: settings, drag: target, resize: mode.resize,
             constrainedWidth: { renderer.placements[$0]?.constrainedWidth(for: $1) },
             initialWidth: { initialWidth(of: $0, in: area) },
             retainMissing: existingWindows.contains
@@ -599,14 +569,15 @@ private extension Desktop {
         var slide = slides[display] ?? Slide(at: previousScroll ?? strip.scroll)
         let now = CACurrentMediaTime()
         let previous = transitions.removeValue(forKey: display)
-        let presetStart = animated ? preset.flatMap { renderer.targetFrame($0) }.map { Int($0.width.rounded()) } : nil
-        let sharedDuration: TimeInterval? = if let preset, let presetStart {
-            Slide.duration(for: max(abs(strip.scroll - slide.position), abs(strip.width(of: preset) - presetStart)))
-        } else {
-            nil
+        let presetStart = animated
+            ? mode.preset.flatMap { renderer.targetFrame($0) }.map { Int($0.width.rounded()) }
+            : nil
+        let sharedDuration = mode.preset.flatMap { preset in
+            presetStart.map { start in
+                Slide.duration(for: max(abs(strip.scroll - slide.position), abs(strip.width(of: preset) - start)))
+            }
         }
-
-        let drop = moving.flatMap { id -> ColumnShifts.Drop? in
+        let drop = mode.moving.flatMap { id -> ColumnShifts.Drop? in
             guard animated, heldWindow == nil, strip.order.contains(id),
                   let frame = renderer.placements[id]?.frame else { return nil }
 
@@ -618,24 +589,25 @@ private extension Desktop {
             excluding: heldWindow, drop: drop
         )
         slide.aim(
-            at: strip.scroll, now: now, animated: animated && resize == nil && (!switched || previousScroll != nil),
+            at: strip.scroll, now: now,
+            animated: animated && mode.resize == nil && (!mode.switched || previousScroll != nil),
             duration: shifts[display]?.duration ?? sharedDuration
         )
         slides[display] = slide
 
-        if let preset, let presetStart {
+        if let preset = mode.preset, let presetStart {
             transitions[display] = ResizeTransition(
                 preset: preset, strip: strip, start: presetStart, now: now,
                 previous: previous, duration: sharedDuration
             )
-        } else if animated, let resize {
+        } else if animated, let resize = mode.resize {
             transitions[display] = ResizeTransition(resize: resize, strip: strip, now: now) { id in
                 renderer.placements[id].map { Int($0.frame.width.rounded()) }
             }
         }
         render(
             display, offset: slide.position,
-            animationFrame: preset != nil && (animated || renderer.busy), applySizes: preset != nil
+            animationFrame: mode.preset != nil && (animated || renderer.busy), applySizes: mode.preset != nil
         )
     }
 
