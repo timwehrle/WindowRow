@@ -77,7 +77,9 @@
           ],
         },
       ],
-    }, {
+    },
+    { "kind": "folder", "path": "Website" },
+    {
       "kind": "group",
       "name": "Products",
       "children": [
