@@ -69,6 +69,31 @@ private let desktopSpaces = DisplaySpaces(
     #expect(strip.scroll == scroll)
 }
 
+@Test func `switch confirmation waits briefly for incoming focus and resets on app changes`() {
+    var previous: SpaceScan?
+    func waiting(_ pid: pid_t, focus: CGWindowID?) -> Bool {
+        let sample = SpaceScan(
+            displays: [1], spaces: desktopSpaces, groups: [1: [42]],
+            frontmost: pid, focus: focus, previous: previous
+        )
+        previous = sample
+        return sample.needsConfirmation(
+            committed: desktopSpaces, strips: [:], switching: true, stillAssigned: { _, _ in false }
+        )
+    }
+    #expect(waiting(1, focus: 99))
+    #expect(waiting(1, focus: 99))
+    #expect(waiting(1, focus: nil))
+    #expect(waiting(1, focus: nil))
+    #expect(waiting(1, focus: nil))
+    #expect(waiting(2, focus: nil))
+    #expect(waiting(2, focus: nil))
+    #expect(waiting(2, focus: nil))
+    #expect(!waiting(2, focus: nil))
+    #expect(waiting(2, focus: 42))
+    #expect(!waiting(2, focus: 42))
+}
+
 @Test func `switching again restarts confirmation even when both Spaces are empty`() {
     let first = SpaceScan(displays: [1], spaces: desktopSpaces, groups: [:])
     let other = DisplaySpaces(active: [1: SpaceInfo(id: 20, index: 2, count: 2)], live: [10, 20])
@@ -212,6 +237,26 @@ private let desktopSpaces = DisplaySpaces(
     #expect(forward.incoming(at: 1) == SpaceTransition.Layer(offsetX: 0, scale: 1, opacity: 1))
 }
 
+@Test func `Space scans wait for animation and conflicting current IDs to settle`() {
+    let entry: [String: Any] = [
+        "Current Space": ["ManagedSpaceID": 20],
+        "Spaces": [["id64": 10], ["id64": 20]]
+    ]
+    let expected = SpaceInfo(id: 20, index: 2, count: 2)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 20, animating: true) == nil)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 10, animating: false) == nil)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 20, animating: false) == expected)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 0, animating: false) == expected)
+}
+
+@Test func `direct Space lookup recovers a missing current ID only on its own display`() {
+    let entry = ["Spaces": [["ManagedSpaceID": 10], ["ManagedSpaceID": 30, "type": 4]]]
+    let expected = SpaceInfo(id: 10, index: 1, count: 1)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 10, animating: false) == expected)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 20, animating: false) == nil)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 0, animating: false) == nil)
+}
+
 @Test func `WindowServer Space arrays are managed and resolve the main display`() throws {
     // Explicit CF types make missing ownership annotations a compile error even on
     // headless machines where WindowServer cannot return a display list.
@@ -219,7 +264,7 @@ private let desktopSpaces = DisplaySpaces(
     guard let raw, CFArrayGetCount(raw) > 0 else { return }
 
     let display = CGMainDisplayID()
-    let spaces = DisplaySpaces.current(for: [display])
+    let spaces = try #require(DisplaySpaces.current(for: [display]))
     let active = try #require(spaces.active[display])
     #expect(active.id != 0)
     #expect(spaces.live.contains(active.id))

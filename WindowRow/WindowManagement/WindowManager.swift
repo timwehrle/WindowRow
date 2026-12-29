@@ -371,9 +371,9 @@ extension WindowManager {
         // Ignore background apps changing their internal focused window.
         if let pid, let frontmost, pid != frontmost { return }
 
-        if state == .running {
-            Task { [observer] in await observer.observe(frontmost) }
-        }
+        guard state == .running else { return }
+
+        Task { [observer] in await observer.observe(frontmost) }
 
         if focusRequests.shouldYield(to: frontmost, navigating: navigation != nil)
             || frameLoop.isScrolling
@@ -381,7 +381,10 @@ extension WindowManager {
             cancelWork()
         }
         frameLoop.clearScrolledDisplay()
-        guard state == .running, transition == .none else { return }
+
+        // AX can restore focus after the switch scan has read the frontmost app.
+        // Let update coalesce a follow-up behind that scan.
+        guard transition == .none else { return update(reason: .focusChanged) }
 
         if refresh == nil, !dragMonitor.isActive, navigation == nil, worker == nil, let frontmost {
             // Coalesce duplicate activation + AX focus notifications into one fast lookup

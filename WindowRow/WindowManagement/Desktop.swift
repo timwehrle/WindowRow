@@ -100,7 +100,10 @@ actor Desktop {
         else { return .needsScan }
 
         let key = spaceKey(for: display)
-        guard strips[key]?.order.contains(id) == true else { return .needsScan }
+        // App activation can beat the Space change notification.
+        guard strips[key]?.order.contains(id) == true,
+              DisplaySpaces.current(for: Array(screens.keys)) == spaces,
+              !Task.isCancelled else { return .needsScan }
 
         if id != focusedWindow || slides[display]?.moving == true {
             lastIdleSignature = nil
@@ -328,8 +331,8 @@ extension Desktop {
             }
         }
         let displays = Array(screens.keys)
-        let currentSpaces = DisplaySpaces.current(for: displays)
-        guard currentSpaces.isComplete(comparedTo: spaces, displays: displays),
+        guard let currentSpaces = DisplaySpaces.current(for: displays),
+              currentSpaces.isComplete(comparedTo: spaces, displays: displays),
               let visible = WindowInventory.current(on: screens) else { return .retry(nil) }
 
         // Never learn window constraints from scaled Mission Control previews.
@@ -421,7 +424,7 @@ extension Desktop {
                 mode: .scan(
                     moving: moving,
                     resize: resize,
-                    revealFocus: request.reason.isSwitching,
+                    revealFocus: request.reason.isSwitching || switchedDisplays.contains(display),
                     switched: switchedDisplays.contains(display)
                 ),
                 animated: request.animated

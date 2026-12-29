@@ -15,7 +15,26 @@ extern CGSConnectionID CGSMainConnectionID(void) __attribute__((weak_import));
 extern CFArrayRef _Nullable CGSCopyManagedDisplaySpaces(CGSConnectionID cid) __attribute__((weak_import));
 extern CFArrayRef _Nullable CGSCopySpacesForWindows(CGSConnectionID cid, int mask, CFArrayRef _Nonnull windowIDs) __attribute__((weak_import));
 
-// Both wrappers forward a +1 Copy result. Explicit ownership lets Swift
+// Resolve these independently so a missing symbol only disables its own check.
+static inline uint64_t currentManagedSpace(CFStringRef _Nonnull display) {
+    static uint64_t (*current)(CGSConnectionID, CFStringRef);
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        current = dlsym(RTLD_DEFAULT, "SLSManagedDisplayGetCurrentSpace");
+    });
+    return CGSMainConnectionID && current ? current(CGSMainConnectionID(), display) : 0;
+}
+
+static inline bool managedDisplayIsAnimating(CFStringRef _Nonnull display) {
+    static bool (*animating)(CGSConnectionID, CFStringRef);
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        animating = dlsym(RTLD_DEFAULT, "SLSManagedDisplayIsAnimating");
+    });
+    return CGSMainConnectionID && animating && animating(CGSMainConnectionID(), display);
+}
+
+// Copy wrappers forward a +1 Copy result. Explicit ownership lets Swift
 // import them as CFArray instead of Unmanaged<CFArray>.
 static inline CFArrayRef _Nullable copyManagedDisplaySpaces(void) CF_RETURNS_RETAINED {
     if (CGSMainConnectionID == NULL || CGSCopyManagedDisplaySpaces == NULL) {

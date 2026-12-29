@@ -52,7 +52,9 @@ struct DisplaySpaces: Equatable, Sendable {
         return spaces.contains { $0.uint64Value == activeSpace }
     }
 
-    static func current(for displays: [CGDirectDisplayID]) -> DisplaySpaces {
+    /// nil means the scan must retry. An empty snapshot preserves the per-display
+    /// fallback on systems without Space APIs.
+    static func current(for displays: [CGDirectDisplayID]) -> DisplaySpaces? {
         let snapshot: CFArray? = copyManagedDisplaySpaces()
         guard let raw = snapshot as? [[String: Any]] else { return .empty }
 
@@ -76,19 +78,32 @@ struct DisplaySpaces: Equatable, Sendable {
         var active: [CGDirectDisplayID: SpaceInfo] = [:]
         for display in displays {
             let entry = displayUUID(for: display).flatMap { entries[$0] } ?? entries["Main"]
-            guard let entry,
-                  let current = entry["Current Space"] as? [String: Any],
-                  let currentID = spaceID(from: current)
-            else { continue }
+            guard let entry, let identifier = entry["Display Identifier"] as? String else { continue }
+            guard let info = settledSpace(
+                entry: entry,
+                directID: currentManagedSpace(identifier as CFString),
+                animating: managedDisplayIsAnimating(identifier as CFString)
+            ) else { return nil }
 
-            let desktopIDs = (entry["Spaces"] as? [[String: Any]] ?? [])
-                .filter { ($0["type"] as? Int ?? 0) == 0 }
-                .compactMap(spaceID(from:))
-            let index = desktopIDs.firstIndex(of: currentID).map { $0 + 1 } ?? 1
-            active[display] = SpaceInfo(id: currentID, index: index, count: max(desktopIDs.count, index))
+            active[display] = info
         }
 
         return DisplaySpaces(active: active, live: live)
+    }
+
+    static func settledSpace(entry: [String: Any], directID: UInt64, animating: Bool) -> SpaceInfo? {
+        guard !animating, let spaces = entry["Spaces"] as? [[String: Any]] else { return nil }
+
+        // The direct query and the inventory can straddle a switch. Even if both
+        // IDs are live, committing now could put windows in the wrong strip.
+        let snapshotID = (entry["Current Space"] as? [String: Any]).flatMap(spaceID(from:)) ?? 0
+        let currentID = directID == 0 ? snapshotID : directID
+        guard currentID != 0, snapshotID == 0 || currentID == snapshotID,
+              spaces.contains(where: { spaceID(from: $0) == currentID }) else { return nil }
+
+        let desktopIDs = spaces.filter { ($0["type"] as? Int ?? 0) == 0 }.compactMap(spaceID(from:))
+        let index = desktopIDs.firstIndex(of: currentID).map { $0 + 1 } ?? 1
+        return SpaceInfo(id: currentID, index: index, count: max(desktopIDs.count, index))
     }
 
     private static func spaceID(from dict: [String: Any]) -> UInt64? {
@@ -118,7 +133,9 @@ struct SpaceScan: Sendable {
     private let members: [SpaceKey: Set<CGWindowID>]
     private let frames: [CGWindowID: CGRect]
     private let screens: [CGDirectDisplayID: DisplayArea]
+    private let frontmost: pid_t?
     private let focus: CGWindowID?
+    private let awaitingFocus: Bool
     private let matches: Int
 
     init(
@@ -127,6 +144,7 @@ struct SpaceScan: Sendable {
         groups: [CGDirectDisplayID: [CGWindowID]],
         frames: [CGWindowID: CGRect] = [:],
         screens: [CGDirectDisplayID: DisplayArea] = [:],
+        frontmost: pid_t? = nil,
         focus: CGWindowID? = nil,
         previous: SpaceScan? = nil
     ) {
@@ -137,11 +155,13 @@ struct SpaceScan: Sendable {
         let managed = Set(groups.values.joined())
         self.frames = frames.filter { managed.contains($0.key) }
         self.screens = screens
+        awaitingFocus = frontmost != nil && !managed.isEmpty && focus.map(managed.contains) != true
+        self.frontmost = frontmost
         self.focus = focus
 
         if let previous, previous.spaces == spaces, previous.members == members,
            previous.frames == self.frames,
-           previous.screens == screens, previous.focus == focus
+           previous.screens == screens, previous.frontmost == frontmost, previous.focus == focus
         {
             matches = previous.matches + 1
         } else {
@@ -156,7 +176,13 @@ struct SpaceScan: Sendable {
         stillAssigned: (CGWindowID, CGDirectDisplayID) -> Bool
     ) -> Bool {
         // Mission Control can add or remove a desktop without changing the active ID.
-        if matches < 2, switching || spaces != committed { return true }
+        if switching || spaces != committed {
+            if matches < 2 { return true }
+
+            // AX may still point at an outgoing window. Give it two more samples,
+            // but allow a desktop or floating window to legitimately hold focus.
+            if matches < 4, awaitingFocus { return true }
+        }
 
         return members.contains { key, ids in
             // During a swipe even windows missing from the on-screen list can

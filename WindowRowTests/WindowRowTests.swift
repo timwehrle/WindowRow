@@ -118,6 +118,24 @@ import Testing
 }
 
 @MainActor
+@Test func `focus restoration during a Space switch requests another scan`() async throws {
+    var requests = 0
+    let manager = WindowManager(
+        trusted: { true },
+        refresh: { _ in requests += 1 },
+        frontmostPID: { 42 }
+    )
+    defer { manager.pause() }
+    await manager.start()
+    try #require(manager.state == .running)
+
+    manager.spaceChanged()
+    let beforeFocus = requests
+    manager.focusChanged(pid: 42)
+    #expect(requests == beforeFocus + 1)
+}
+
+@MainActor
 @Test func `background focus notifications do not trigger updates`() async throws {
     var requests = 0
     let manager = WindowManager(

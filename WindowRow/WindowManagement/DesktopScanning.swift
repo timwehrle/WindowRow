@@ -112,7 +112,8 @@ extension Desktop {
 
         let sample = SpaceScan(
             displays: displays, spaces: currentSpaces, groups: scan.groups,
-            frames: frames, screens: request.screens, focus: scan.focus.window(), previous: previous
+            frames: frames, screens: request.screens, frontmost: request.frontmost,
+            focus: scan.focus.window(), previous: previous
         )
 
         if sample.needsConfirmation(
