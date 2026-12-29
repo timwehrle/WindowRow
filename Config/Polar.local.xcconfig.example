@@ -1,0 +1,7 @@
+// Copy this file to Config/Polar.local.xcconfig to configure Polar Sandbox locally.
+// Note: Xcode treats `//` as a comment in .xcconfig files, so URLs escape `//` with `/$()/`.
+
+POLAR_ORGANIZATION_ID[config=Debug] = your-sandbox-organization-uuid
+POLAR_LICENSE_BENEFIT_ID[config=Debug] = your-sandbox-benefit-uuid
+POLAR_CHECKOUT_URL[config=Debug] = https:/$()/sandbox-api.polar.sh/v1/checkout-links/your-link/redirect
+POLAR_CUSTOMER_PORTAL_URL[config=Debug] = https:/$()/sandbox.polar.sh/your-org-slug/portal

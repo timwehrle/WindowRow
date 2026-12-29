@@ -1,0 +1,9 @@
+// Default empty Polar configuration for local source builds.
+// Local overrides live in Config/Polar.local.xcconfig (gitignored).
+
+POLAR_ORGANIZATION_ID =
+POLAR_LICENSE_BENEFIT_ID =
+POLAR_CHECKOUT_URL =
+POLAR_CUSTOMER_PORTAL_URL =
+
+#include? "Polar.local.xcconfig"
