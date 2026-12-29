@@ -33,12 +33,54 @@ enum WindowAction: Equatable, Sendable {
     }
 }
 
+@MainActor
+protocol WindowInputManaging: AnyObject {
+    @discardableResult
+    func start(
+        shortcuts: Settings.Shortcuts,
+        scrollModifier: ScrollModifier,
+        interceptScroll: Bool,
+        onAction: @escaping (WindowAction) -> Bool,
+        onScroll: ((CGPoint, ScrollGesture.Sample) -> Bool)?
+    ) -> Bool
+
+    func update(shortcuts: Settings.Shortcuts, scrollModifier: ScrollModifier)
+    func stop()
+    func recordShortcut(_ handle: @escaping (NSEvent) -> Void)
+    func stopRecording()
+}
+
+extension WindowInputManaging {
+    @discardableResult
+    func start(
+        shortcuts: Settings.Shortcuts,
+        scrollModifier: ScrollModifier = .option,
+        interceptScroll: Bool = true,
+        onAction: @escaping (WindowAction) -> Bool,
+        onScroll: ((CGPoint, ScrollGesture.Sample) -> Bool)? = nil
+    ) -> Bool {
+        start(
+            shortcuts: shortcuts,
+            scrollModifier: scrollModifier,
+            interceptScroll: interceptScroll,
+            onAction: onAction,
+            onScroll: onScroll
+        )
+    }
+}
+
 /// Use a single session tap so a strip gesture doesn't also scroll the app underneath.
 @MainActor
-enum WindowInput {
-    private static var recordingMonitor: Any?
+final class WindowInput: WindowInputManaging {
+    private var recordingMonitor: Any?
+    private var tap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+    private var lookup: [Shortcut: ShortcutAction] = Settings.Shortcuts().lookupTable
+    private var scrollModifier = ScrollModifier.option
+    private var handler: ((CGPoint, ScrollGesture.Sample) -> Bool)?
+    private var perform: ((WindowAction) -> Bool)?
 
-    static func recordShortcut(_ handle: @escaping (NSEvent) -> Void) {
+    func recordShortcut(_ handle: @escaping (NSEvent) -> Void) {
         stopRecording()
         recordingMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             handle(event)
@@ -46,18 +88,12 @@ enum WindowInput {
         }
     }
 
-    static func stopRecording() {
+    func stopRecording() {
         if let recordingMonitor {
             NSEvent.removeMonitor(recordingMonitor)
             self.recordingMonitor = nil
         }
     }
-
-    private static var tap: CFMachPort?
-    private static var lookup: [Shortcut: ShortcutAction] = Settings.Shortcuts().lookupTable
-    private static var scrollModifier = ScrollModifier.option
-    private static var handler: ((CGPoint, ScrollGesture.Sample) -> Bool)?
-    private static var perform: ((WindowAction) -> Bool)?
 
     nonisolated static func action(for event: CGEvent, shortcuts: Settings.Shortcuts) -> WindowAction? {
         action(for: event, lookup: shortcuts.lookupTable)
@@ -76,17 +112,17 @@ enum WindowInput {
         return lookup[shortcut]?.windowAction
     }
 
-    static func update(shortcuts: Settings.Shortcuts, scrollModifier: ScrollModifier) {
+    func update(shortcuts: Settings.Shortcuts, scrollModifier: ScrollModifier) {
         lookup = shortcuts.lookupTable
         self.scrollModifier = scrollModifier
     }
 
-    static func start(
+    func start(
         shortcuts: Settings.Shortcuts,
-        scrollModifier: ScrollModifier = .option,
-        interceptScroll: Bool = true,
+        scrollModifier: ScrollModifier,
+        interceptScroll: Bool,
         onAction: @escaping (WindowAction) -> Bool,
-        onScroll: ((CGPoint, ScrollGesture.Sample) -> Bool)? = nil
+        onScroll: ((CGPoint, ScrollGesture.Sample) -> Bool)?
     ) -> Bool {
         stop()
         var events: CGEventMask = 1 << CGEventType.keyDown.rawValue
@@ -94,17 +130,21 @@ enum WindowInput {
         if interceptScroll {
             events |= 1 << CGEventType.scrollWheel.rawValue
         }
+        let userInfo = Unmanaged.passUnretained(self).toOpaque()
         let eventTap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
             eventsOfInterest: events,
-            callback: { _, type, event, _ in
+            callback: { _, type, event, userInfo in
+                guard let userInfo else { return Unmanaged.passUnretained(event) }
+
+                let input = Unmanaged<WindowInput>.fromOpaque(userInfo).takeUnretainedValue()
                 // The tap source is installed exclusively on the main run loop.
-                let consumed = MainActor.assumeIsolated { WindowInput.handle(type, event: event) }
+                let consumed = MainActor.assumeIsolated { input.handle(type, event: event) }
                 return consumed ? nil : Unmanaged.passUnretained(event)
             },
-            userInfo: nil
+            userInfo: userInfo
         )
         guard let port = eventTap, let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
             if let eventTap {
@@ -114,6 +154,7 @@ enum WindowInput {
         }
 
         tap = port
+        runLoopSource = source
         lookup = shortcuts.lookupTable
         self.scrollModifier = scrollModifier
         perform = onAction
@@ -124,12 +165,12 @@ enum WindowInput {
     }
 
     /// Return true only for events consumed by Window Row.
-    private static func handle(_ type: CGEventType, event: CGEvent) -> Bool {
+    private func handle(_ type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout, let tap {
             CGEvent.tapEnable(tap: tap, enable: true)
         }
 
-        if recordingMonitor == nil, let action = action(for: event, lookup: lookup) {
+        if recordingMonitor == nil, let action = Self.action(for: event, lookup: lookup) {
             if action == .toggleFloating, event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return true }
 
             return perform?(action) == true
@@ -140,7 +181,12 @@ enum WindowInput {
         return handler(event.location, sample)
     }
 
-    static func stop() {
+    func stop() {
+        if let runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
+        }
+        runLoopSource = nil
+
         if let tap {
             CFMachPortInvalidate(tap)
         }
@@ -148,4 +194,22 @@ enum WindowInput {
         perform = nil
         handler = nil
     }
+}
+
+@MainActor
+final class DisabledWindowInput: WindowInputManaging {
+    func start(
+        shortcuts: Settings.Shortcuts,
+        scrollModifier: ScrollModifier,
+        interceptScroll: Bool,
+        onAction: @escaping (WindowAction) -> Bool,
+        onScroll: ((CGPoint, ScrollGesture.Sample) -> Bool)?
+    ) -> Bool {
+        false
+    }
+
+    func update(shortcuts: Settings.Shortcuts, scrollModifier: ScrollModifier) {}
+    func stop() {}
+    func recordShortcut(_ handle: @escaping (NSEvent) -> Void) {}
+    func stopRecording() {}
 }

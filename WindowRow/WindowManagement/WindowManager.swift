@@ -27,6 +27,7 @@ final class WindowManager {
     @ObservationIgnored var focusLookup: Task<Void, Never>?
     @ObservationIgnored let desktop = Desktop()
     @ObservationIgnored let focusPanel = FocusPanel()
+    @ObservationIgnored let input: any WindowInputManaging
     @ObservationIgnored var worker: (task: Task<Void, Never>, interruptible: Bool)?
     @ObservationIgnored var pending: ScanReason?
 
@@ -64,13 +65,15 @@ final class WindowManager {
         frontmostPID: @escaping () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
         missionControlActive: @escaping @Sendable ([CGDirectDisplayID: DisplayArea]) -> Bool?
             = MissionControlObserver.isOverlayVisible(on:),
-        missionControlCheckInterval: Duration = .milliseconds(500)
+        missionControlCheckInterval: Duration = .milliseconds(500),
+        input: any WindowInputManaging? = nil
     ) {
         self.trusted = trusted
         self.refresh = refresh
         self.frontmostPID = frontmostPID
         self.missionControlActive = missionControlActive
         self.missionControlCheckInterval = missionControlCheckInterval
+        self.input = input ?? (refresh == nil ? WindowInput() : DisabledWindowInput())
     }
 
     var hasAccess: Bool { trusted() }
@@ -94,17 +97,18 @@ final class WindowManager {
             return
         }
 
+        scrollEnabled = input.start(
+            shortcuts: settings.shortcuts,
+            scrollModifier: settings.scrollModifier,
+            onAction: { [weak self] action in
+                self?.perform(action) ?? false
+            },
+            onScroll: { [weak self] point, sample in
+                self?.scroll(at: point, sample: sample) ?? false
+            }
+        )
+
         if refresh == nil {
-            scrollEnabled = WindowInput.start(
-                shortcuts: settings.shortcuts,
-                scrollModifier: settings.scrollModifier,
-                onAction: { [weak self] action in
-                    self?.perform(action) ?? false
-                },
-                onScroll: { [weak self] point, sample in
-                    self?.scroll(at: point, sample: sample) ?? false
-                }
-            )
             monitor = NSEvent.addGlobalMonitorForEvents(
                 matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]
             ) { [weak self] event in
@@ -148,7 +152,7 @@ final class WindowManager {
         }
         settings = updated
 
-        if state == .paused, inputChanged, refresh == nil {
+        if state == .paused, inputChanged {
             configurePausedShortcutTap()
             return
         }
@@ -158,8 +162,8 @@ final class WindowManager {
             startPolling()
         }
 
-        if inputChanged, refresh == nil {
-            WindowInput.update(shortcuts: updated.shortcuts, scrollModifier: updated.scrollModifier)
+        if inputChanged {
+            input.update(shortcuts: updated.shortcuts, scrollModifier: updated.scrollModifier)
         }
 
         if focusChanged, !layoutChanged {
@@ -177,11 +181,11 @@ final class WindowManager {
 
     private func configurePausedShortcutTap() {
         guard let pausedShortcuts = settings.shortcuts.whilePaused else {
-            WindowInput.stop()
+            input.stop()
             return
         }
 
-        _ = WindowInput.start(
+        _ = input.start(
             shortcuts: pausedShortcuts,
             scrollModifier: .none,
             interceptScroll: false,
@@ -650,7 +654,7 @@ extension WindowManager {
         cancelWork()
 
         if scrollEnabled {
-            WindowInput.stop()
+            input.stop()
         }
         scrollEnabled = false
 
@@ -662,7 +666,7 @@ extension WindowManager {
         indicator.clear()
         state = .paused
 
-        if keepToggleShortcut, refresh == nil {
+        if keepToggleShortcut {
             configurePausedShortcutTap()
         }
     }

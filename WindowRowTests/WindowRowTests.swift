@@ -167,3 +167,76 @@ import Testing
     #expect(!ScanReason.spaceChanged.isInterruptible)
     #expect(!ScanReason.toggleFloating.isInterruptible)
 }
+
+@MainActor
+private final class SpyWindowInput: WindowInputManaging {
+    struct StartCall {
+        let shortcuts: Settings.Shortcuts
+        let scrollModifier: ScrollModifier
+        let interceptScroll: Bool
+    }
+
+    var startCalls: [StartCall] = []
+    var updateCalls: [(shortcuts: Settings.Shortcuts, scrollModifier: ScrollModifier)] = []
+    var stopCount = 0
+
+    func start(
+        shortcuts: Settings.Shortcuts,
+        scrollModifier: ScrollModifier,
+        interceptScroll: Bool,
+        onAction: @escaping (WindowAction) -> Bool,
+        onScroll: ((CGPoint, ScrollGesture.Sample) -> Bool)?
+    ) -> Bool {
+        startCalls.append(StartCall(
+            shortcuts: shortcuts,
+            scrollModifier: scrollModifier,
+            interceptScroll: interceptScroll
+        ))
+        return true
+    }
+
+    func update(shortcuts: Settings.Shortcuts, scrollModifier: ScrollModifier) {
+        updateCalls.append((shortcuts, scrollModifier))
+    }
+
+    func stop() {
+        stopCount += 1
+    }
+
+    func recordShortcut(_ handle: @escaping (NSEvent) -> Void) {}
+    func stopRecording() {}
+}
+
+@MainActor
+@Test func `injected window input tracks start update pause and shutdown`() async throws {
+    let input = SpyWindowInput()
+    let manager = WindowManager(trusted: { true }, refresh: { _ in }, input: input)
+    defer { manager.shutdown() }
+
+    await manager.start()
+    try #require(manager.state == .running)
+    #expect(manager.scrollEnabled)
+    #expect(input.startCalls.count == 1)
+    #expect(input.startCalls[0].interceptScroll)
+
+    var updated = manager.settings
+    updated.shortcuts[.togglePause] = Shortcut(configString: "ctrl+alt+p")
+    updated.scrollModifier = .command
+    try manager.applySettings(updated, persist: false)
+    #expect(input.updateCalls.count == 1)
+    #expect(input.updateCalls[0].scrollModifier == .command)
+
+    manager.pause()
+    #expect(manager.state == .paused)
+    #expect(!manager.scrollEnabled)
+    #expect(input.stopCount == 1)
+    #expect(input.startCalls.count == 2)
+    #expect(!input.startCalls[1].interceptScroll)
+    #expect(input.startCalls[1].shortcuts[.togglePause] == Shortcut(configString: "ctrl+alt+p"))
+
+    // Clearing togglePause while paused stops the paused shortcut tap.
+    var cleared = manager.settings
+    cleared.shortcuts[.togglePause] = nil
+    try manager.applySettings(cleared, persist: false)
+    #expect(input.stopCount == 2)
+}

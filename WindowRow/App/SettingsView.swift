@@ -43,7 +43,7 @@ struct SettingsView: View {
                 .tabItem { Label("Applications", systemImage: "square.grid.2x2") }
                 .tag(SettingsTab.applications)
 
-            ShortcutsSettingsView(shortcuts: $draft.shortcuts)
+            ShortcutsSettingsView(shortcuts: $draft.shortcuts, input: manager.input)
                 .tabItem { Label("Shortcuts", systemImage: "keyboard") }
                 .tag(SettingsTab.shortcuts)
         }

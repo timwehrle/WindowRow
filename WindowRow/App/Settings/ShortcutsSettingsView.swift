@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ShortcutsSettingsView: View {
     @Binding var shortcuts: Settings.Shortcuts
+    let input: any WindowInputManaging
 
     @State private var recording: ShortcutAction?
     @State private var conflict: ShortcutConflict?
@@ -101,7 +102,7 @@ struct ShortcutsSettingsView: View {
 
     private func startRecording(_ action: ShortcutAction) {
         recording = action
-        WindowInput.recordShortcut { event in
+        input.recordShortcut { event in
             guard event.keyCode != kVK_Escape else {
                 stopRecording()
                 return
@@ -127,7 +128,7 @@ struct ShortcutsSettingsView: View {
     private func stopRecording() {
         guard recording != nil else { return }
 
-        WindowInput.stopRecording()
+        input.stopRecording()
         recording = nil
     }
 }
