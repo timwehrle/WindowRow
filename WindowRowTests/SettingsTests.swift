@@ -77,6 +77,8 @@ import Testing
         "layout.preferred_widths = 50",
         "[shortcuts]\nnext_window = 'ctrl+alt+left'",
         "[focus]\nstyle='unknown'",
+        "[focus]\nstyle=\"",
+        "[focus]\ncolor='",
         "[focus]\ncolor=red",
         "[focus]\ncolor='#FF00'",
         "[focus]\ncolor='#X00000'",
