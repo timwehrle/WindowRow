@@ -1,0 +1,60 @@
+name: Deploy website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Website/**'
+      - '.github/workflows/deploy-website.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: website-production
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    environment: website-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: Website
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.31.0
+          package_json_file: Website/package.json
+          cache: true
+          cache_dependency_path: Website/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Package static files
+        working-directory: Website/dist
+        run: zip -qr "$RUNNER_TEMP/site.zip" .
+
+      - name: Publish to windowrow.com
+        env:
+          SSH_KEY: ${{ secrets.WEBSITE_DEPLOY_SSH_PRIVATE_KEY }}
+          HOST_KEY: ${{ secrets.DEPLOY_HOST_KEY }}
+          TARGET: ${{ secrets.DEPLOY_TARGET }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/website-key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$key"
+          printf '%s\n' "$HOST_KEY" > "$RUNNER_TEMP/known_hosts"
+          ssh -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o ConnectTimeout=15 \
+            "$TARGET" publish < "$RUNNER_TEMP/site.zip"

@@ -3,9 +3,19 @@ name: Window Row checks
 on:
   push:
     branches: [main]
-    paths-ignore: ['**/*.md', 'LICENSE']
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE'
+      - 'Website/**'
+      - '.github/workflows/deploy-website.yml'
+      - '.github/scripts/publish-website.py'
   pull_request:
-    paths-ignore: ['**/*.md', 'LICENSE']
+    paths-ignore:
+      - '**/*.md'
+      - 'LICENSE'
+      - 'Website/**'
+      - '.github/workflows/deploy-website.yml'
+      - '.github/scripts/publish-website.py'
   workflow_dispatch:
 
 permissions:
