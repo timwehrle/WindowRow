@@ -1,5 +1,7 @@
+@import "./shared.css";
+
 :root {
-	--sl-font: system-ui;
+	--sl-font: var(--font-sans);
 	--sl-nav-height: 4rem;
 	--sl-sidebar-width: 16rem;
 	--sl-content-width: 43rem;
@@ -27,29 +29,24 @@
 }
 
 header.header {
-	backdrop-filter: saturate(160%) blur(20px);
+	@apply backdrop-blur-[20px] backdrop-saturate-160;
 }
 
 .site-title {
-	color: var(--sl-color-white);
-	font-size: 1.15rem;
-	gap: 0.6rem;
+	@apply gap-[.6rem] text-[1.15rem] text-ink;
 }
 
 .site-title img {
-	width: 2rem;
-	height: 2rem;
+	@apply size-8;
 }
 
 @media (min-width: 50rem) {
 	header.header {
-		padding-inline: 1.6rem;
+		@apply px-[1.6rem];
 	}
 
 	site-search button[data-open-modal] {
-		background: var(--sl-color-bg-sidebar);
-		border-color: var(--sl-color-hairline-shade);
-		border-radius: 0.7rem;
+		@apply rounded-[.7rem] border-hairline bg-sidebar;
 	}
 }
 
@@ -72,60 +69,37 @@ header.header {
 	}
 
 	.sidebar-pane {
-		inset-inline-start: var(--docs-inset);
-		background: transparent;
-		border: 0;
+		@apply start-(--docs-inset) border-0 bg-transparent;
 	}
 
 	.main-frame {
-		width: 100%;
-		max-width: var(--docs-width);
-		margin-inline: auto;
+		@apply mx-auto w-full max-w-(--docs-width);
 	}
 }
 
 .sidebar-content {
-	padding-top: 2.25rem;
+	@apply pt-9;
 }
 
 .top-level::before {
-	content: 'Documentation';
-	display: block;
-	margin: 0 0.75rem 0.6rem;
-	font-size: 0.8rem;
-	font-weight: 600;
-	color: var(--sl-color-gray-3);
+	@apply mx-3 mt-0 mb-[.6rem] block text-[.8rem] font-semibold text-muted content-['Documentation'];
 }
 
 .top-level > li + li {
-	margin-top: 0.2rem;
+	@apply mt-[.2rem];
 }
 
 .sidebar a.large {
-	display: flex;
-	align-items: center;
-	gap: 0.65rem;
-	padding: 0.55rem 0.75rem;
-	border-radius: 0.6rem;
-	font-size: 0.93rem;
-	font-weight: 500;
-	color: var(--sl-color-text);
-}
-
-.sidebar a.large:hover {
-	background: var(--sl-color-hairline-shade);
+	@apply flex items-center gap-[.65rem] rounded-[.6rem] px-3 py-[.55rem] text-[.93rem] font-medium text-copy;
+	@apply hover:bg-hairline;
 }
 
 .sidebar a.large[aria-current] {
-	color: var(--sl-color-text-accent);
-	background: var(--sl-color-accent-low);
+	@apply bg-selection text-link;
 }
 
 .sidebar a.large::before {
-	content: '';
-	width: 1.15rem;
-	height: 1.15rem;
-	background: currentColor;
+	@apply size-[1.15rem] bg-current content-[''];
 	mask: var(--icon) center / contain no-repeat;
 }
 
@@ -142,83 +116,64 @@ header.header {
 }
 
 .content-panel:first-child {
-	padding-block: clamp(2rem, 5vw, 3.5rem) 0.85rem;
+	@apply pt-[clamp(2rem,5vw,3.5rem)] pb-[.85rem];
 }
 
 .content-panel + .content-panel {
-	padding-top: 0;
-	border: 0;
+	@apply border-0 pt-0;
 }
 
 .sl-markdown-content img {
-	width: 100%;
-	border-radius: 1rem;
-	margin-block: 1.65rem;
+	@apply my-[1.65rem] w-full rounded-2xl;
 }
 
 .sl-markdown-content strong {
-	color: var(--sl-color-white);
-	font-weight: 600;
+	@apply font-semibold text-ink;
 }
 
 .sl-markdown-content li::marker {
-	color: var(--sl-color-accent);
-	font-weight: 600;
+	@apply font-semibold text-accent;
 }
 
 .sl-markdown-content kbd {
-	margin: 0;
-	display: inline-block;
-	min-width: 1.6rem;
-	text-align: center;
-	padding: 0.1rem 0.36rem;
-	border-radius: 0.38rem;
-	border: 1px solid var(--sl-color-hairline-light);
-	border-bottom-width: 2px;
-	background: var(--sl-color-bg-sidebar);
-	color: var(--sl-color-white);
-	font: 500 0.84rem/1.4 system-ui;
+	@apply m-0 inline-block min-w-[1.6rem] rounded-[.38rem] border border-b-2 border-solid border-(--sl-color-hairline-light);
+	@apply bg-sidebar px-[.36rem] py-[.1rem] text-center font-sans text-[.84rem] leading-[1.4] font-medium text-ink;
 }
 
 .sl-markdown-content table {
-	display: table;
-	width: 100%;
+	@apply table w-full;
 }
 
 .sl-markdown-content :is(td, th) {
-	padding-block: 0.8rem;
-	border-color: var(--sl-color-hairline-shade);
-}
-
-.pagination-links a {
-	border-color: var(--sl-color-hairline-shade);
-	border-radius: 0.85rem;
-	box-shadow: none;
-	font-size: 0.8rem;
-}
-
-.pagination-links .link-title {
-	font-size: 1rem;
-	font-weight: 600;
-	color: var(--sl-color-text-accent);
+	@apply border-hairline py-[.8rem];
 }
 
 .sl-markdown-content td:last-child {
-	white-space: nowrap;
+	@apply whitespace-nowrap;
 }
 
 @media (max-width: 30rem) {
 	.sl-markdown-content table {
-		font-size: 0.9rem;
+		@apply text-[.9rem];
 	}
 
 	.sl-markdown-content td kbd {
-		font-size: 0.76rem;
-		min-width: 1.25rem;
-		padding-inline: 0.22rem;
+		@apply min-w-5 px-[.22rem] text-[.76rem];
 	}
 }
 
+.sl-container > footer .meta:empty {
+	@apply hidden;
+}
+
+.pagination-links a {
+	@apply rounded-[.85rem] border-hairline text-[.8rem] shadow-none;
+}
+
+.pagination-links .link-title {
+	@apply text-[1rem] font-semibold text-link;
+}
+
 html, body {
-	overflow-x: clip;
+	@apply overflow-x-clip;
 }

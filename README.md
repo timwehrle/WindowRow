@@ -4,28 +4,38 @@
 
 <h1 align="center">Window Row</h1>
 
-<p align="center"><strong>Your Windows, in a row.</strong></p>
+<p align="center"><strong>More room. Same screen.</strong></p>
 
 <p align="center">
-  Window Row arranges your windows side by side on Mac.<br>
-  When the row extends beyond your screen, it scrolls to bring the window you choose into view.
+  Window Row arranges your Mac windows side by side.<br>
+  When you reach the edge of your screen, the row keeps going.
 </p>
 
 <p align="center">
-  <a href="https://windowrow.com/docs/">Get started</a> ·
+  <a href="https://windowrow.com/">Website</a> ·
+  <a href="https://windowrow.com/docs/">Read the guide</a> ·
   <a href="https://windowrow.com/docs/shortcuts/">Shortcuts</a> ·
   <a href="https://windowrow.com/docs/settings/">Settings</a>
 </p>
 
-## Try it out
+<p align="center">
+  <img src="Website/src/assets/window-row.svg" width="720" alt="Three windows in a row, with the center window in focus and its neighbors extending beyond the screen.">
+</p>
 
-- **Switch windows.** Hold <kbd>Option</kbd> and scroll through the row.
+## Just a scroll away
+
+Hold <kbd>Option</kbd> and scroll from your photos to your notes. Scroll back and your photos are right where you left them.
+
 - **Make room.** Press <kbd>Option</kbd> + <kbd>.</kbd> to cycle through 33%, 50%, 66%, and full width.
-- **Rearrange the row.** Drag a window by its title bar to move it into place.
+- **Keep related windows together.** Drag a window by its title bar to put your map next to your itinerary.
+- **Leave a window out of the row.** Press <kbd>Option</kbd> + <kbd>F</kbd> to float it. Press again to bring it back.
 
 ## Build from source
 
-Open [WindowRow.xcodeproj](WindowRow.xcodeproj) in Xcode and run the WindowRow scheme.
-When prompted, grant Accessibility access so Window Row can move and resize your windows.
+Window Row requires macOS 14 or later. The first public release is in development.
+
+1. Open [WindowRow.xcodeproj](WindowRow.xcodeproj) in Xcode and run the WindowRow scheme.
+2. Grant Accessibility access when prompted so Window Row can move and resize your windows.
+3. Open two windows on the same desktop. Window Row arranges them side by side.
 
 The [license](LICENSE) allows personal, non-commercial builds. Official signed releases and updates are licensed separately.

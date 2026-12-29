@@ -1,0 +1,119 @@
+---
+import { Icon } from '@astrojs/starlight/components';
+import Desktop from '../components/Desktop.astro';
+import Footer from '../components/Footer.astro';
+import { Image } from 'astro:assets';
+import { ChevronRight } from '@lucide/astro';
+import appIcon from '../assets/window-row-light.png';
+import '../styles/home.css';
+
+const shortcuts = [
+	['Focus the previous window', '⌃', '⌥', '←'],
+	['Focus the next window', '⌃', '⌥', '→'],
+	['Cycle window widths', '⌥', '.'],
+	['Float a window', '⌥', 'F'],
+];
+---
+<!doctype html>
+<html lang="en" data-theme="light">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Window Row — A scrolling window manager for Mac</title>
+		<meta name="description" content="Window Row arranges your Mac windows side by side in a row that scrolls beyond the edge of your screen." />
+		<link rel="icon" href="/favicon.png" />
+	</head>
+	<body class="mx-auto w-9/10 max-w-[1180px] font-sans text-[#191a1e]">
+		<header class="flex flex-wrap items-center justify-between py-4.5 md:py-6 [&_a:hover]:text-action">
+			<a href="/" class="flex items-center gap-1.5 text-[17px] font-semibold max-[360px]:text-[15px] md:gap-2.5 md:text-xl" rel="home">
+				<Image src={appIcon} alt="" width={40} densities={[1, 2, 3]} quality={95} loading="eager" class="size-8 md:size-10" />
+				Window Row
+			</a>
+			<nav class="flex items-center gap-[clamp(12px,3vw,36px)] text-sm font-medium max-[360px]:text-[13px] md:text-base">
+				<a href="/docs/">Docs</a>
+				<a href="/changelog/">Changelog</a>
+				<a href="https://github.com/timwehrle/WindowRow" aria-label="GitHub"><Icon name="github" size="1.35rem" /></a>
+			</nav>
+		</header>
+		<main>
+			<section class="pt-[clamp(36px,3.5vw,54px)] text-center">
+				<h1 class="text-[clamp(min(11.5vw,3.1rem),6.7vw,5.4rem)] leading-[1.06] font-bold text-balance">
+					More room. <span class="whitespace-nowrap text-[#0876ee]">Same screen.</span>
+				</h1>
+				<p class="lead max-md:max-w-[30ch] max-md:text-balance">
+					Window Row arranges your Mac windows side by side. <br class="max-md:hidden" />When you reach the edge of your screen, the row keeps going.
+				</p>
+				<a href="/docs/" class="mx-auto mt-7 mb-[clamp(42px,4vw,60px)] flex w-fit items-center gap-1.5 rounded-full bg-[#076bdc] px-6 py-3 text-[17px] font-semibold text-white no-underline shadow-sm hover:bg-[#005fc8] hover:text-white active:scale-98">
+					Read the guide <ChevronRight size={18} stroke-width={2.5} />
+				</a>
+				<Desktop />
+			</section>
+			<div class="my-[clamp(60px,8vw,110px)] grid grid-cols-1 gap-[clamp(60px,8vw,110px)] text-lg wrap-anywhere">
+				<section class="mx-auto max-w-[700px] text-center">
+					<h2 class="text-[clamp(2.6rem,5vw,4.5rem)]">Just a scroll away.</h2>
+					<p class="lead">Hold <kbd>Option</kbd> and scroll from your photos to your notes. Scroll back and your photos are right where you left them.</p>
+				</section>
+				<div class="grid gap-5 md:grid-cols-2 md:gap-6">
+					<section class="feature">
+						<div class="illustration" aria-hidden="true">
+							{[33, 50, 66, 100].map(width => (
+								<div class="flex-1 rounded-lg bg-white text-center text-sm">
+									<div class="mb-2 h-15 rounded-lg bg-linear-to-b from-[#79ceff] to-[#0076fa]" style={{ width: width + '%' }}></div>
+									{width}%
+								</div>
+							))}
+						</div>
+						<h2>Go wide.</h2>
+						<p>Give a photo the full width of your screen or save half for notes. Press <kbd>Option</kbd> <kbd>.</kbd> to cycle through <a href="/docs/settings/#layout">your favorite widths</a>.</p>
+					</section>
+					<section class="feature">
+						<div class="illustration" aria-hidden="true">
+							{[0, 1, 2].map(() => (
+								<div class="h-4/5 flex-1 rounded-xl bg-linear-to-b from-gray-100 from-19% to-white to-19% shadow-md even:-translate-y-1/10 even:-rotate-7 even:shadow-xl even:outline-3 even:outline-[#0876ee]"></div>
+							))}
+						</div>
+						<h2>Side by side.</h2>
+						<p>Drag a window by its title bar to move it along the row. Now your map can sit right next to your itinerary.</p>
+					</section>
+				</div>
+				<section class="grid items-center gap-5 md:mx-[5%] md:grid-cols-2 md:gap-[8%]">
+					<div>
+						<h2>A shortcut to every window.</h2>
+						<p class="mb-3.5">Hold Control (⌃) and Option (⌥), then tap the arrow keys to move from window to window.</p>
+						<a href="/docs/shortcuts/">Explore keyboard shortcuts</a>
+					</div>
+					<dl>
+						{shortcuts.map(([action, ...keys]) => (
+							<div class="flex flex-wrap items-center justify-between gap-2 border-b border-divider py-5 text-base">
+								<dt>{action}</dt>
+								<dd class="flex gap-1">{keys.map(key => <kbd>{key}</kbd>)}</dd>
+							</div>
+						))}
+					</dl>
+				</section>
+				<div class="mx-auto max-w-[700px] [&_section]:border-b [&_section]:border-divider [&_section]:py-5">
+					<h2 class="mb-6">Make it yours.</h2>
+					<section>
+						<h3>Choose which apps join the row.</h3>
+						<p>Set Calculator to <strong>Always Float</strong> in <a href="/docs/settings/#applications">Applications</a> and place it anywhere on your desktop.</p>
+					</section>
+					<section>
+						<h3>Put your window in focus.</h3>
+						<p>Pick a color for the <a href="/docs/settings/#focus-ring">focus ring</a> around your active window. Or choose <strong>Native</strong> to use each app’s own indicator.</p>
+					</section>
+					<section>
+						<h3>Take a break from tiling.</h3>
+						<p>Choose <strong>Pause Window Row</strong> in the menu bar to arrange windows freely. Choose <strong>Resume Window Row</strong> to bring the row back.</p>
+					</section>
+				</div>
+				<section class="text-center">
+					<Image src={appIcon} alt="" width={80} densities={[1, 2, 3]} quality={95} class="mx-auto mb-6" />
+					<h2>Window Row for Mac</h2>
+					<p class="mb-3.5">The first public release is in development.<br />Window Row requires macOS 14 or later and Accessibility access.</p>
+					<a href="https://github.com/timwehrle/WindowRow#build-from-source">Build from source on GitHub</a>
+				</section>
+			</div>
+		</main>
+		<footer><Footer showPagination={false} /></footer>
+	</body>
+</html>

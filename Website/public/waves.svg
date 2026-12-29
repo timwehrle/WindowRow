@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2=".95" y2=".35">
+      <stop stop-color="#709eff"/><stop offset=".35" stop-color="#a1ddff"/><stop offset=".65" stop-color="#e8dafa"/><stop offset="1" stop-color="#ffc0a6"/>
+    </linearGradient>
+    <linearGradient id="ice" x2=".85" y2=".38">
+      <stop stop-color="#40b7ff"/><stop offset=".52" stop-color="#c5f6ff"/><stop offset=".86" stop-color="#8584ff"/><stop offset="1" stop-color="#ff9fbc"/>
+    </linearGradient>
+    <linearGradient id="blue" x2=".24" y2="1">
+      <stop stop-color="#3364fb"/><stop offset=".35" stop-color="#138bff"/><stop offset=".65" stop-color="#53d6ff"/><stop offset="1" stop-color="#0750ef"/>
+    </linearGradient>
+    <linearGradient id="sea" x2=".3" y2="1">
+      <stop stop-color="#ffb5de"/><stop offset=".26" stop-color="#9272ff"/><stop offset=".59" stop-color="#3634df"/><stop offset="1" stop-color="#062397"/>
+    </linearGradient>
+    <linearGradient id="curl" x2=".9" y2=".44">
+      <stop stop-color="#122caf"/><stop offset=".5" stop-color="#087aff"/><stop offset=".8" stop-color="#4cdfff"/><stop offset="1" stop-color="#407bff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="480" fill="url(#sky)"/>
+  <path fill="url(#ice)" d="M0 184C235 185 266 -78 604 20S974 283 1200 50V480H0Z"/>
+  <path fill="url(#blue)" d="M0 33C264 302 428 -135 785 98S1030 340 1200 210V480H0Z"/>
+  <path fill="url(#sea)" d="M0 312C552 134 851 580 1200 96V480H0Z"/>
+  <path fill="url(#curl)" d="M0 130C268 116 262 548 678 390S1066 183 1200 333V480H0Z"/>
+  <path fill="url(#blue)" d="M0 331Q156 268 368 480H0Z"/>
+  <path fill="url(#sea)" d="M612 480C928 390 991 174 1200 335V480Z"/>
+</svg>

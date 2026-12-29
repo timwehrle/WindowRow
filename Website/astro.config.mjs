@@ -1,10 +1,11 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
 	site: 'https://windowrow.com',
-	redirects: { '/': '/docs/' },
+	vite: { plugins: [tailwindcss()] },
 	integrations: [
 		starlight({
 			title: 'Window Row',

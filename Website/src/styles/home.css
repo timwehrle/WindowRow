@@ -1,0 +1,105 @@
+@import "./shared.css";
+@import "tailwindcss/preflight.css" layer(base);
+@source "../pages/index.astro";
+@source "../components/Desktop.astro";
+
+@theme {
+	--color-action: #0561ce;
+	--color-secondary: #606168;
+	--color-divider: #dde0e5;
+}
+
+@layer base {
+	/* The shared privacy controls also appear outside Starlight. */
+	footer {
+		--sl-color-white: #17181b;
+		--sl-color-gray-3: #60636a;
+		--sl-color-text: #343539;
+		--sl-color-text-accent: #0561ce;
+		--sl-color-accent: #076fe8;
+		--sl-color-accent-low: #e4efff;
+		--sl-color-hairline-shade: #15255318;
+		--sl-color-bg-nav: #fffffff5;
+		--sl-shadow-md: 0 8px 36px #0002;
+		--sl-text-sm: .9rem;
+		--sl-text-base: 1rem;
+	}
+
+	h2 {
+		@apply text-[clamp(2rem,3vw,2.65rem)] leading-[1.12] font-semibold;
+	}
+
+	h3 {
+		@apply text-xl font-semibold;
+	}
+
+	main p {
+		@apply mt-3.5 text-pretty text-secondary;
+	}
+
+	main a {
+		@apply text-action underline underline-offset-4 hover:text-blue-700;
+	}
+
+	kbd {
+		@apply inline-block min-w-8 rounded-lg border border-b-3 border-divider bg-gray-50 px-1.5 py-0.5 text-center font-sans text-base font-medium;
+	}
+}
+
+@layer components {
+	.lead {
+		@apply mx-auto mt-5 text-[clamp(1.125rem,1.75vw,1.45rem)] leading-[1.42];
+	}
+
+	.feature {
+		@apply rounded-[30px] bg-[#f5f6f8] p-[clamp(24px,4vw,58px)];
+	}
+
+	.illustration {
+		@apply mb-9 flex h-37.5 items-center gap-[5%];
+	}
+}
+
+@layer components {
+	/* Each step covers one window (48em) plus the gap (2em). */
+	.row {
+		@apply translate-x-[calc(var(--shift,0)*50em)];
+	}
+
+	.window {
+		@apply h-[28em] w-[48em] flex-none cursor-pointer overflow-hidden rounded-[1.45em];
+		box-shadow: 0 1.5em 3em #07113545, 0 .25em .6em #07113530, 0 0 0 1px #0002;
+	}
+
+	.window.selected {
+		@apply cursor-default outline-[.36em] outline-offset-[.22em] outline-[#067aff];
+	}
+
+	.toolbar {
+		@apply flex h-[4.8em] items-center;
+	}
+
+	.toolbar svg {
+		@apply size-[1.55em] stroke-[1.8] text-[#777980];
+	}
+
+	.traffic-lights {
+		@apply mr-[3.5em] size-[1.04em] rounded-full bg-[#ff5f57] shadow-[1.75em_0_#ffbd2e,3.5em_0_#28c840];
+	}
+
+	.folder {
+		@apply relative mx-auto mb-[.65em] block h-[4.15em] w-[5.7em] rounded-[.45em] bg-[#1899e3] shadow-[0_.18em_.25em_#00244d30];
+	}
+
+	.folder::before {
+		@apply absolute -top-[.43em] left-0 h-[.85em] w-[2.5em] skew-x-23 rounded-[.38em] bg-[#1899e3] content-[''];
+	}
+
+	.folder::after {
+		@apply absolute inset-x-0 top-[.48em] bottom-0 rounded-[.38em] bg-linear-to-b from-[#81e1ff] to-[#3aaaf3] shadow-[0_-.16em_#d0f7ff] content-[''];
+	}
+
+	.controls button {
+		@apply grid size-10.5 cursor-pointer place-items-center rounded-full bg-[#f0f1f4] hover:bg-[#e2e4e9] aria-disabled:cursor-default aria-disabled:opacity-40;
+	}
+}

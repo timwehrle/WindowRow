@@ -1,0 +1,64 @@
+/* Starlight supplies its own reset. Only the standalone homepage needs Preflight. */
+@layer starlight, theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "../components/Footer.astro";
+
+@theme {
+	--font-sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+
+@theme inline {
+	--color-ink: var(--sl-color-white);
+	--color-copy: var(--sl-color-text);
+	--color-muted: var(--sl-color-gray-3);
+	--color-hairline: var(--sl-color-hairline-shade);
+	--color-accent: var(--sl-color-accent);
+	--color-link: var(--sl-color-text-accent);
+	--color-selection: var(--sl-color-accent-low);
+	--color-sidebar: var(--sl-color-bg-sidebar);
+}
+
+@layer components {
+	.legal {
+		@apply mt-5 flex flex-wrap items-center justify-between gap-x-5 gap-y-1 border-t [border-top-style:solid] border-hairline pt-4 pb-8 text-muted;
+		font-size: var(--sl-text-sm);
+	}
+
+	.legal button {
+		@apply cursor-pointer border-0 bg-transparent p-0 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-55;
+		font: inherit;
+	}
+
+	.legal button:not([hidden]) {
+		@apply flex items-center justify-center;
+	}
+
+	.legal nav :is(a, button) {
+		@apply py-2 text-copy no-underline;
+	}
+
+	.legal :is(a, button):focus-visible {
+		@apply outline-2 outline-offset-2 outline-accent;
+	}
+
+	.legal nav :is(a, button):hover, .legal p a:hover {
+		@apply text-link underline underline-offset-[.2em];
+	}
+
+	#analytics-popup {
+		@apply fixed top-auto right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] left-auto m-0 box-border;
+		@apply max-h-[calc(100dvh-2rem)] w-[min(22rem,100%-2rem)] overflow-y-auto rounded-2xl border border-solid border-hairline p-4;
+		@apply bg-(--sl-color-bg-nav) leading-normal text-copy shadow-(--sl-shadow-md) backdrop-blur-[20px] backdrop-saturate-160;
+		font-size: var(--sl-text-sm);
+	}
+
+	.legal .close {
+		@apply -m-1 ml-auto size-8 rounded-full text-muted hover:bg-hairline;
+	}
+
+	.legal .choices button {
+		@apply mt-[.9rem] min-h-11 flex-1 rounded-[.6rem] bg-selection p-[.4rem] font-semibold text-link;
+		@apply hover:bg-[color-mix(in_srgb,var(--sl-color-accent-low),var(--sl-color-accent)_10%)];
+	}
+}
