@@ -5,16 +5,6 @@ private extension Settings.Focus {
         get { Color(nsColor: borderColor) }
         set { setColor(NSColor(newValue)) }
     }
-
-    var matchesWindow: Bool {
-        get { radius == nil }
-        set { radius = newValue ? nil : FocusRing.fallbackRadius }
-    }
-
-    var customRadius: Double {
-        get { radius ?? FocusRing.fallbackRadius }
-        set { radius = newValue }
-    }
 }
 
 struct FocusBorderControlsView: View {
@@ -34,18 +24,6 @@ struct FocusBorderControlsView: View {
             range: 0.5 ... 6.0,
             step: 0.5
         )
-
-        Toggle("Match window corners", isOn: $focus.matchesWindow)
-
-        if !focus.matchesWindow {
-            SliderRow(
-                title: "Corner radius",
-                valueText: "\(Int(focus.customRadius.rounded())) pt",
-                value: $focus.customRadius,
-                range: 0 ... 64,
-                step: 1
-            )
-        }
 
         SliderRow(
             title: "Opacity",

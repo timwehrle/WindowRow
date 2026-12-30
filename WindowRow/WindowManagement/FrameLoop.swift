@@ -13,6 +13,7 @@ final class FrameLoop {
         var lastScroll = 0.0
     }
 
+    private var needsReconciliation = false
     private var displayLink: CADisplayLink?
     private var frameTask: Task<Void, Never>?
     private var scroll = ScrollState()
@@ -20,13 +21,13 @@ final class FrameLoop {
     private let desktop: Desktop
     private let canSettle: () -> Bool
     private let onFrame: (FocusRing?) -> Void
-    private let onSettled: (FocusRing?) -> Void
+    private let onSettled: (Bool) -> Void
 
     init(
         desktop: Desktop,
         canSettle: @escaping () -> Bool,
         onFrame: @escaping (FocusRing?) -> Void,
-        onSettled: @escaping (FocusRing?) -> Void
+        onSettled: @escaping (Bool) -> Void
     ) {
         self.desktop = desktop
         self.canSettle = canSettle
@@ -57,10 +58,16 @@ final class FrameLoop {
         start(on: display)
     }
 
-    func start(on display: CGDirectDisplayID) {
-        guard displayLink == nil,
-              let screen = NSScreen.screens.first(where: { $0.displayID == display }) ?? NSScreen.main
-        else { return }
+    func start(on display: CGDirectDisplayID, reconcile: Bool = true) {
+        // A scan can enqueue static writes. Automatically scanning after each
+        // such batch would spin indefinitely if an app refuses a position.
+        needsReconciliation = needsReconciliation || reconcile
+        guard displayLink == nil else { return }
+        guard let screen = NSScreen.screens.first(where: { $0.displayID == display }) ?? NSScreen.main else {
+            // A display can disappear after a batch is submitted.
+            cancel()
+            return
+        }
 
         let link = screen.displayLink(target: self, selector: #selector(drawFrame(_:)))
         link.preferredFrameRateRange = screen.preferredFrameRateRange
@@ -94,6 +101,8 @@ final class FrameLoop {
     }
 
     func cancel() {
+        needsReconciliation = false
+        Task { [desktop] in await desktop.finishMotion(cancelled: true) }
         displayLink?.invalidate()
         displayLink = nil
         frameTask?.cancel()
@@ -132,7 +141,11 @@ final class FrameLoop {
 
             displayLink?.invalidate()
             displayLink = nil
-            onSettled(frame.ring)
+
+            let reconcile = needsReconciliation
+            needsReconciliation = false
+            onSettled(reconcile)
+            await desktop.finishMotion(cancelled: false)
         }
     }
 }

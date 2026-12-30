@@ -16,6 +16,7 @@ struct WindowRenderer {
     private var windows: [CGWindowID: AXUIElement] = [:]
     private(set) var placements: [CGWindowID: WindowPlacement] = [:]
     private(set) var owners: [CGWindowID: pid_t] = [:]
+    var enhancedApplications: Set<pid_t> = []
     var recovery = WindowRecovery()
     private var scheduler = FrameScheduler()
 
@@ -33,8 +34,12 @@ struct WindowRenderer {
         return scheduler.target(id, pid: pid) ?? placements[id]?.frame
     }
 
+    mutating func finishMotion(cancelled: Bool) -> DispatchGroup? {
+        if cancelled { scheduler.discardPending() } else { scheduler.finishMotion() }
+        return scheduler.restorationGroup
+    }
+
     mutating func prepareScan() -> Bool {
-        scheduler.discardPending()
         collectFrames()
         return !busy
     }
@@ -69,8 +74,8 @@ struct WindowRenderer {
         }
     }
 
-    mutating func submitFrames() {
-        scheduler.submit(placements: placements)
+    mutating func submitFrames(wake: @escaping @Sendable () -> Void) {
+        scheduler.submit(placements: placements, enhancedApplications: enhancedApplications, wake: wake)
     }
 
     mutating func observe(_ windows: [CGWindowID: AXUIElement], visible: WindowInventory) {
@@ -104,15 +109,17 @@ struct WindowRenderer {
 
     mutating func render(
         _ strip: Strip, on screen: DisplayArea, offset: Int, transition: ResizeTransition?,
-        shifts: ColumnShifts? = nil, excluding: CGWindowID? = nil, animationFrame: Bool, applySizes: Bool = false
+        shifts: ColumnShifts? = nil, excluding: CGWindowID? = nil, animationFrame: Bool, applySizes: Bool = false,
+        verifyPosition: Bool = false
     ) {
+        let resizing = transition.flatMap { placements[$0.id] }
         for (index, id) in strip.order.enumerated() where id != excluding {
             guard !Task.isCancelled else { return }
             guard let window = windows[id], let pid = owners[id], recovery.canMove(pid, now: CACurrentMediaTime()),
-                  var placement = placements[id] else { continue }
+                  let placement = placements[id] else { continue }
 
             let left = strip.leftEdge(at: index, scrollOffset: offset)
-                + (transition?.shift(at: index) ?? 0)
+                + (transition?.shift(at: index) { resizing?.spacingWidth(for: $0) ?? $0 } ?? 0)
                 + (shifts?.offset(for: id) ?? 0)
             var frame: CGRect = if let transition, transition.id == id {
                 transition.frame(on: screen, offset: left)
@@ -120,57 +127,83 @@ struct WindowRenderer {
                 screen.frame(offset: left, width: strip.width(of: id))
             }
             frame.origin.y += CGFloat(shifts?.verticalOffset(for: id) ?? 0)
-            // Keep parking and offsets based on the accepted size. Placement
-            // controls when to probe for a relaxed application constraint.
-            if !animationFrame, transition?.id != id {
-                frame.size.width = CGFloat(strip.requestedWidth(of: id))
-            }
+            let latest = scheduler.target(id, pid: pid) ?? placement.frame
+            let positionOnly = animationFrame && !applySizes && transition?.id != id
 
-            if animationFrame {
-                // A reversal can return to the committed frame while a newer
-                // write is still running. Compare against the queued target.
-                let latest = scheduler.target(id, pid: pid) ?? placement.frame
+            if positionOnly { frame.size = latest.size }
+            guard frame != latest else { continue }
 
-                if !applySizes, transition?.id != id { frame.size = latest.size }
-                guard frame != latest else { continue }
+            if latest == placement.frame, frame.origin == latest.origin,
+               placement.resolvedSize(frame.size) == latest.size { continue }
 
-                let handle = UncheckedAXElement(raw: window)
-                scheduler.enqueue(FrameMove(id: id, pid: pid, frame: frame) { current, target in
-                    let window = handle.raw
-                    return current.move(
-                        to: target, now: CACurrentMediaTime(),
-                        setSize: { size in
-                            // A relayout can take a full 30 Hz frame. Give size
-                            // writes extra time without slowing position-only moves.
-                            AXUIElementSetMessagingTimeout(window, 0.05)
-                            defer { AXUIElementSetMessagingTimeout(window, 0.03) }
-                            return window.setSize(size)
-                        },
-                        setPosition: window.setPosition
+            let verify = verifyPosition && frame.intersects(screen.viewport)
+            let handle = UncheckedAXElement(raw: window)
+            let final = transition?.id != id || transition?.moving == false
+            scheduler.enqueue(FrameMove(id: id, pid: pid, frame: frame) { current, target in
+                let window = handle.raw
+
+                if positionOnly {
+                    return current.movePosition(
+                        to: target.origin, verify: verify,
+                        setPosition: window.setPosition, readPosition: window.currentPosition
                     )
-                })
-                continue
-            }
-            guard frame != placement.frame else { continue }
+                }
+                AXUIElementSetMessagingTimeout(window, animationFrame ? 0.05 : 0.1)
+                defer { AXUIElementSetMessagingTimeout(window, 0.03) }
+                var resized = false
+                let error = current.move(
+                    to: target, now: CACurrentMediaTime(),
+                    setSize: { size in
+                        let result = window.setSize(size)
+                        resized = result == .success
+                        return result
+                    },
+                    setPosition: window.setPosition
+                )
 
-            AXUIElementSetMessagingTimeout(window, 0.1)
-            defer { AXUIElementSetMessagingTimeout(window, 0.03) }
-            let result = placement.move(
-                to: frame, now: CACurrentMediaTime(),
-                setSize: window.setSize, setPosition: window.setPosition
-            )
-            placements[id] = placement
-
-            if result == .cannotComplete {
-                timedOut(pid)
-            } else if result != .success {
-                log.debug("Window \(id) move failed with AX error \(result.rawValue)")
-            }
+                if resized, error == .success, let size = window.currentSize() {
+                    current.readBackSize(size, final: final)
+                }
+                return error
+            })
         }
+    }
+
+    mutating func observeDrag(_ id: CGWindowID, frame: CGRect) {
+        placements[id]?.observe(frame)
+    }
+
+    func managedProcesses(visible: [CGWindowID: pid_t]) -> Set<pid_t> {
+        Set(windows.keys.compactMap { id in
+            guard let pid = owners[id], visible[id] == pid else { return nil }
+
+            return pid
+        })
     }
 
     mutating func timedOut(_ pid: pid_t) {
         recovery.timedOut(pid, now: CACurrentMediaTime())
         log.notice("Accessibility timeout for process \(pid), deferring until a later scan")
+    }
+}
+
+extension Desktop {
+    func submitFrames() {
+        renderer.submitFrames { [weak self] in
+            Task { await self?.resumePendingFrames() }
+        }
+    }
+
+    private func resumePendingFrames() {
+        renderer.collectFrames()
+        submitFrames()
+    }
+
+    func finishMotion(cancelled: Bool) async {
+        guard let group = renderer.finishMotion(cancelled: cancelled) else { return }
+
+        await withCheckedContinuation { continuation in
+            group.notify(queue: .global(qos: .userInitiated)) { continuation.resume() }
+        }
     }
 }

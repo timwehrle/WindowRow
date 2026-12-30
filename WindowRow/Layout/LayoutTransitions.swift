@@ -59,10 +59,10 @@ struct ResizeTransition {
         presetIndex != nil && focused == id && !scrolling && waiting(id)
     }
 
-    func shift(at index: Int) -> Int {
+    func shift(at index: Int, spacingWidth: (Int) -> Int = { $0 }) -> Int {
         guard let presetIndex, index > presetIndex else { return 0 }
 
-        return width.position - targetWidth
+        return spacingWidth(width.position) - targetWidth
     }
 
     func frame(on screen: DisplayArea, offset: Int) -> CGRect {

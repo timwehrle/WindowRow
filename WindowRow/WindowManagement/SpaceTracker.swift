@@ -1,6 +1,7 @@
 import ColorSync
 import CoreGraphics
 import Foundation
+import os
 
 struct SpaceKey: Hashable, Sendable {
     let display: CGDirectDisplayID
@@ -11,9 +12,12 @@ struct SpaceInfo: Equatable, Sendable {
     let id: UInt64
     let index: Int
     let count: Int
+    var isFullscreen = false
 
     var label: String? {
-        count > 1 ? "Desktop \(index) of \(count)" : nil
+        if isFullscreen { return "Full Screen" }
+
+        return count > 1 ? "Desktop \(index) of \(count)" : nil
     }
 }
 
@@ -21,7 +25,17 @@ struct DisplaySpaces: Equatable, Sendable {
     let active: [CGDirectDisplayID: SpaceInfo]
     let live: Set<UInt64>
 
+    private let memberships = OSAllocatedUnfairLock(initialState: [CGWindowID: Set<UInt64>]())
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.active == rhs.active && lhs.live == rhs.live
+    }
+
     static let empty = DisplaySpaces(active: [:], live: [])
+
+    var fullscreenDisplays: Set<CGDirectDisplayID> {
+        Set(active.compactMap { $0.value.isFullscreen ? $0.key : nil })
+    }
 
     func key(for display: CGDirectDisplayID) -> SpaceKey {
         SpaceKey(display: display, space: active[display]?.id ?? 0)
@@ -46,10 +60,15 @@ struct DisplaySpaces: Equatable, Sendable {
     private func membership(of windowID: CGWindowID, on display: CGDirectDisplayID) -> Bool? {
         guard let activeSpace = active[display]?.id else { return nil }
 
+        if let cached = memberships.withLock({ $0[windowID] }) {
+            return cached.contains(activeSpace)
+        }
         let raw: CFArray? = copySpacesForWindow(windowID)
         guard let spaces = raw as? [NSNumber], !spaces.isEmpty else { return nil }
 
-        return spaces.contains { $0.uint64Value == activeSpace }
+        let ids = Set(spaces.map(\.uint64Value))
+        memberships.withLock { $0[windowID] = ids }
+        return ids.contains(activeSpace)
     }
 
     /// nil means the scan must retry. An empty snapshot preserves the per-display
@@ -77,9 +96,8 @@ struct DisplaySpaces: Equatable, Sendable {
 
         var active: [CGDirectDisplayID: SpaceInfo] = [:]
         for display in displays {
-            let entry = displayUUID(for: display).flatMap { entries[$0] } ?? entries["Main"]
-            guard let entry, let identifier = entry["Display Identifier"] as? String else { continue }
-            guard let info = settledSpace(
+            let entry = displayEntry(uuid: displayUUID(for: display), entries: entries)
+            guard let entry, let identifier = entry["Display Identifier"] as? String, let info = settledSpace(
                 entry: entry,
                 directID: currentManagedSpace(identifier as CFString),
                 animating: managedDisplayIsAnimating(identifier as CFString)
@@ -91,6 +109,11 @@ struct DisplaySpaces: Equatable, Sendable {
         return DisplaySpaces(active: active, live: live)
     }
 
+    static func displayEntry(uuid: String?, entries: [String: [String: Any]]) -> [String: Any]? {
+        if let uuid, let entry = entries[uuid] { return entry }
+        return entries.count == 1 ? entries["Main"] : nil
+    }
+
     static func settledSpace(entry: [String: Any], directID: UInt64, animating: Bool) -> SpaceInfo? {
         guard !animating, let spaces = entry["Spaces"] as? [[String: Any]] else { return nil }
 
@@ -99,11 +122,16 @@ struct DisplaySpaces: Equatable, Sendable {
         let snapshotID = (entry["Current Space"] as? [String: Any]).flatMap(spaceID(from:)) ?? 0
         let currentID = directID == 0 ? snapshotID : directID
         guard currentID != 0, snapshotID == 0 || currentID == snapshotID,
-              spaces.contains(where: { spaceID(from: $0) == currentID }) else { return nil }
+              let current = spaces.first(where: { spaceID(from: $0) == currentID }) else { return nil }
 
         let desktopIDs = spaces.filter { ($0["type"] as? Int ?? 0) == 0 }.compactMap(spaceID(from:))
         let index = desktopIDs.firstIndex(of: currentID).map { $0 + 1 } ?? 1
-        return SpaceInfo(id: currentID, index: index, count: max(desktopIDs.count, index))
+        return SpaceInfo(
+            id: currentID,
+            index: index,
+            count: max(desktopIDs.count, index),
+            isFullscreen: current["type"] as? Int == 4
+        )
     }
 
     private static func spaceID(from dict: [String: Any]) -> UInt64? {
@@ -117,12 +145,21 @@ struct DisplaySpaces: Equatable, Sendable {
         return nil
     }
 
+    private static let identifiers = OSAllocatedUnfairLock(initialState: [CGDirectDisplayID: String]())
+
+    static func invalidateIdentifiers() {
+        identifiers.withLock { $0.removeAll() }
+    }
+
     private static func displayUUID(for display: CGDirectDisplayID) -> String? {
+        if let cached = identifiers.withLock({ $0[display] }) { return cached }
         guard let uuid = CGDisplayCreateUUIDFromDisplayID(display)?.takeRetainedValue() else {
             return nil
         }
 
-        return CFUUIDCreateString(nil, uuid) as String
+        let identifier = CFUUIDCreateString(nil, uuid) as String
+        identifiers.withLock { $0[display] = identifier }
+        return identifier
     }
 }
 

@@ -17,7 +17,7 @@ struct SpaceTransition: Equatable, Sendable {
     let direction: CGFloat
 
     init(from source: SpaceInfo?, to target: SpaceInfo?) {
-        guard let source, let target, source.index != target.index else {
+        guard let source, let target, !source.isFullscreen, !target.isFullscreen, source.index != target.index else {
             direction = 0
             return
         }
@@ -127,23 +127,19 @@ enum StripIndicatorRenderer {
         context.restoreGState()
     }
 
+    /// Vary the opacity of a fixed edge mask instead of rebuilding the gradient each tick.
+    private static let edgeMask = CGGradient(
+        colorsSpace: CGColorSpaceCreateDeviceGray(),
+        colors: [1, 0, 0, 1].map { CGColor(gray: 0, alpha: CGFloat($0)) } as CFArray,
+        locations: [0, 0.125, 0.875, 1]
+    )
+
     private static func applyEdgeFeather(in rect: CGRect, strength: CGFloat, context: CGContext) {
-        let edgeAlpha = 1 - strength
-        let colors = [
-            CGColor(gray: 0, alpha: edgeAlpha),
-            CGColor(gray: 0, alpha: 1),
-            CGColor(gray: 0, alpha: 1),
-            CGColor(gray: 0, alpha: edgeAlpha)
-        ] as CFArray
-        let locations: [CGFloat] = [0, 0.125, 0.875, 1]
-        guard let gradient = CGGradient(
-            colorsSpace: CGColorSpaceCreateDeviceGray(),
-            colors: colors,
-            locations: locations
-        ) else { return }
+        guard let gradient = edgeMask else { return }
 
         context.saveGState()
-        context.setBlendMode(.destinationIn)
+        context.setAlpha(strength)
+        context.setBlendMode(.destinationOut)
         context.drawLinearGradient(
             gradient,
             start: CGPoint(x: rect.minX, y: rect.midY),

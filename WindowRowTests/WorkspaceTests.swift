@@ -339,3 +339,24 @@ private let desktopSpaces = DisplaySpaces(
     indicator.retryMissingIcons()
     #expect(lookups == 2)
 }
+
+@Test func `native full screen retains its Space ID without a desktop direction`() throws {
+    let entry = ["Spaces": [["id64": 10], ["id64": 20], ["id64": 30, "type": 4]]]
+    let full = try #require(DisplaySpaces.settledSpace(entry: entry, directID: 30, animating: false))
+    let desktop = try #require(DisplaySpaces.settledSpace(entry: entry, directID: 20, animating: false))
+    #expect(full.id == 30)
+    #expect(full.isFullscreen)
+    #expect(full.label == "Full Screen")
+    #expect(desktop.label == "Desktop 2 of 2")
+    #expect(SpaceTransition(from: desktop, to: full).direction == 0)
+    #expect(SpaceTransition(from: full, to: desktop).direction == 0)
+}
+
+@Test func `a missing display UUID can only use a shared Main entry`() {
+    let shared = ["Main": ["Display Identifier": "Main"]]
+    var separate = shared
+    separate["A"] = ["Display Identifier": "A"]
+    #expect(DisplaySpaces.displayEntry(uuid: nil, entries: shared) != nil)
+    #expect(DisplaySpaces.displayEntry(uuid: "B", entries: separate) == nil)
+    #expect(DisplaySpaces.displayEntry(uuid: "A", entries: separate)?["Display Identifier"] as? String == "A")
+}

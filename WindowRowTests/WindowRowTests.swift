@@ -48,8 +48,11 @@ import Testing
     #expect(!focus.shouldYield(to: 20, navigating: false))
     #expect(focus.shouldYield(to: 30, navigating: false))
     #expect(focus.takeTarget()?.id == 100)
+    #expect(focus.expectsActivation(of: 20))
+    #expect(!focus.expectsActivation(of: 10))
     #expect(focus.takeTarget() == nil)
     focus.didScan()
+    #expect(!focus.expectsActivation(of: 20))
     #expect(focus.shouldYield(to: 20, navigating: true))
 }
 
@@ -197,6 +200,13 @@ private final class SpyWindowInput: WindowInputManaging {
     var startCalls: [StartCall] = []
     var updateCalls: [(shortcuts: Settings.Shortcuts, scrollModifier: ScrollModifier)] = []
     var stopCount = 0
+    var shortcutsEnabled = false
+    var scrollAreas: [CGRect] = []
+
+    func setRouting(shortcuts: Bool, scrollAreas: [CGRect]) {
+        shortcutsEnabled = shortcuts
+        self.scrollAreas = scrollAreas
+    }
 
     func start(
         shortcuts: Settings.Shortcuts,
@@ -257,4 +267,91 @@ private final class SpyWindowInput: WindowInputManaging {
     cleared.shortcuts[.togglePause] = nil
     try manager.applySettings(cleared, persist: false)
     #expect(input.stopCount == 2)
+}
+
+@MainActor
+@Test func `shortcuts are consumed while switching Spaces but pass through Mission Control`() async throws {
+    let manager = WindowManager(trusted: { true }, refresh: { _ in })
+    defer { manager.shutdown() }
+    await manager.start()
+    try #require(manager.state == .running)
+    manager.spaceChanged()
+    #expect(manager.perform(.focus(1)))
+    #expect(manager.perform(.increaseWidth))
+    manager.missionControlEntered()
+    #expect(!manager.perform(.focus(1)))
+}
+
+@MainActor
+@Test func `full screen on the presented display leaves shortcuts available on the other desktop`() async throws {
+    let input = SpyWindowInput()
+    let manager = WindowManager(trusted: { true }, refresh: { _ in }, input: input)
+    defer { manager.shutdown() }
+    await manager.start()
+    try #require(manager.state == .running)
+    let first = CGRect(x: 0, y: 0, width: 900, height: 600)
+    let second = first.offsetBy(dx: 900, dy: 0)
+    manager.areas = [1: DisplayArea(bounds: first, viewport: first), 2: DisplayArea(bounds: second, viewport: second)]
+    let spaces = DisplaySpaces(active: [1: SpaceInfo(id: 10, index: 1, count: 1, isFullscreen: true)], live: [10])
+    let presentation = StripPresentation(display: 1, spaces: spaces, strip: nil, owners: [:])
+    manager.apply(
+        .init(presentation: presentation, fullscreenDisplays: [1], motion: nil, target: nil, ring: nil),
+        settled: nil
+    )
+    #expect(input.shortcutsEnabled)
+    #expect(input.scrollAreas == [second])
+    #expect(!manager.perform(.focus(1), on: 1))
+    #expect(manager.perform(.focus(1)))
+    manager.apply(
+        .init(presentation: presentation, fullscreenDisplays: [1, 2], motion: nil, target: nil, ring: nil),
+        settled: nil
+    )
+    #expect(!input.shortcutsEnabled)
+    #expect(input.scrollAreas.isEmpty)
+    #expect(!manager.perform(.focus(1)))
+}
+
+@MainActor
+@Test(arguments: [false, true])
+func `static writes drain coalesced notifications without starting a scan cycle`(structural: Bool) async throws {
+    guard let display = NSScreen.main?.displayID else { return }
+
+    var scans = 0
+    let manager = WindowManager(trusted: { true }, refresh: { _ in scans += 1 })
+    defer { manager.shutdown() }
+    await manager.start()
+    try #require(manager.state == .running)
+    let presentation = StripPresentation(display: display, spaces: .empty, strip: nil, owners: [:])
+    let snapshot = Desktop.Snapshot(
+        presentation: presentation,
+        fullscreenDisplays: [],
+        motion: display,
+        target: nil,
+        ring: nil
+    )
+    var settings = manager.settings
+    settings.interval = 5000
+    try manager.applySettings(settings, persist: false)
+    let initial = scans
+    manager.apply(snapshot, settled: nil)
+    manager.checkInventory()
+
+    if structural { manager.windowsChanged() }
+    #expect(scans == initial)
+    let deadline = ContinuousClock.now + .milliseconds(350)
+    while scans == initial, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(scans == initial + 1)
+    manager.apply(snapshot, settled: nil)
+    try await Task.sleep(for: .milliseconds(60))
+    #expect(scans == initial + 1)
+}
+
+@Test func `inventory checks survive busy periods and still permit idle skipping`() {
+    #expect(ScanReason.inventoryChanged.canSkipUnchanged)
+    #expect(ScanReason.poll.merged(with: .inventoryChanged) == .inventoryChanged)
+    #expect(ScanReason.inventoryChanged.merged(with: .poll) == .inventoryChanged)
+    #expect(ScanReason.inventoryChanged.merged(with: .focusChanged) == .focusChanged)
+    #expect(!ScanReason.windowsChanged.canSkipUnchanged)
 }

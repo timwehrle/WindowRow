@@ -1,4 +1,5 @@
 import ApplicationServices
+import os
 
 struct AXTimeout: Error {}
 
@@ -7,6 +8,57 @@ private func succeeded(_ result: AXError) throws(AXTimeout) -> Bool {
         throw AXTimeout()
     }
     return result == .success
+}
+
+/// Some apps animate every AX geometry write in enhanced mode. Only change
+/// the flag for a serialized process batch if it is still enabled and writable.
+func suspendEnhancedInterface(_ pid: pid_t) -> (() -> Void)? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.03)
+    let name = "AXEnhancedUserInterface"
+    guard (try? app.attribute(name)) as? Bool == true else { return nil }
+
+    let result = AXUIElementSetAttributeValue(app, name as CFString, kCFBooleanFalse)
+
+    if result == .cannotComplete { restoreEnhancedInterface(app) }
+    guard result == .success else { return nil }
+
+    return { restoreEnhancedInterface(app) }
+}
+
+private func restoreEnhancedInterface(_ app: AXUIElement) {
+    AXUIElementSetMessagingTimeout(app, 0.1)
+    let name = "AXEnhancedUserInterface" as CFString
+    var result = AXUIElementSetAttributeValue(app, name, kCFBooleanTrue)
+
+    if result == .cannotComplete {
+        result = AXUIElementSetAttributeValue(app, name, kCFBooleanTrue)
+    }
+
+    if result != .success, result != .invalidUIElement {
+        Logger(subsystem: "timwehrle.WindowRow", category: "Accessibility")
+            .error("Could not restore enhanced accessibility (AX error \(result.rawValue))")
+    }
+}
+
+struct WindowAttributes {
+    let minimized: Bool
+    let fullscreen: Bool
+    let needsWritableChecks: Bool
+    let standard: Bool
+    let modal: Bool
+
+    init(window: AXUIElement, cached: Bool) throws(AXTimeout) {
+        var names = [kAXMinimizedAttribute, "AXFullScreen"]
+        if !cached { names += [kAXSubroleAttribute, kAXModalAttribute] }
+        let values = try window.attributes(names)
+        let attributes = Dictionary(uniqueKeysWithValues: zip(names, values))
+        minimized = attributes[kAXMinimizedAttribute] as? Bool == true
+        fullscreen = attributes["AXFullScreen"] as? Bool == true
+        needsWritableChecks = !cached
+        standard = cached || attributes[kAXSubroleAttribute] as? String == kAXStandardWindowSubrole
+        modal = attributes[kAXModalAttribute] as? Bool == true
+    }
 }
 
 extension AXUIElement {
@@ -39,20 +91,39 @@ extension AXUIElement {
         return try succeeded(_AXUIElementGetWindow(self, &id)) ? id : nil
     }
 
+    fileprivate func attributes(_ names: [String]) throws(AXTimeout) -> [Any] {
+        var result: CFArray?
+
+        if try succeeded(AXUIElementCopyMultipleAttributeValues(self, names as CFArray, [], &result)),
+           let values = result as? [Any], values.count == names.count
+        {
+            for item in values where CFGetTypeID(item as CFTypeRef) == AXValueGetTypeID() {
+                // The Core Foundation type ID above guarantees the cast.
+                // swiftlint:disable:next force_cast
+                let value = item as! AXValue
+                guard AXValueGetType(value) == .axError else { continue }
+
+                var error = AXError.success
+
+                if AXValueGetValue(value, .axError, &error), error == .cannotComplete { throw AXTimeout() }
+            }
+            return values
+        }
+        var values: [Any] = []
+        for name in names { try values.append(attribute(name) ?? NSNull()) }
+        return values
+    }
+
     func tileLocation(
         id: CGWindowID,
         bounds: [CGWindowID: CGRect],
         screens: [CGDirectDisplayID: DisplayArea],
-        skipStaticChecks: Bool = false
+        attributes: WindowAttributes
     ) throws(AXTimeout) -> (CGWindowID, CGDirectDisplayID)? {
-        guard let frame = bounds[id],
-              try attribute("AXFullScreen") as? Bool != true
-        else { return nil }
+        guard let frame = bounds[id], !attributes.fullscreen, attributes.standard, !attributes.modal else { return nil }
 
-        if !skipStaticChecks {
-            guard try attribute(kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
-                  try attribute(kAXModalAttribute) as? Bool != true,
-                  try writable(kAXPositionAttribute),
+        if attributes.needsWritableChecks {
+            guard try writable(kAXPositionAttribute),
                   try writable(kAXSizeAttribute)
             else { return nil }
         }
@@ -81,6 +152,29 @@ extension AXUIElement {
         if !Task.isCancelled {
             _ = try succeeded(AXUIElementPerformAction(self, kAXRaiseAction as CFString))
         }
+    }
+
+    func currentPosition() -> CGPoint? {
+        guard let value = try? attribute(kAXPositionAttribute),
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+
+        var point = CGPoint.zero
+        // The type ID check above guarantees the cast.
+        // swiftlint:disable:next force_cast
+        guard AXValueGetValue(value as! AXValue, .cgPoint, &point) else { return nil }
+
+        return point
+    }
+
+    func currentSize() -> CGSize? {
+        guard let value = try? attribute(kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+
+        var size = CGSize.zero
+        // The type ID check above guarantees AXValue.
+        // swiftlint:disable:next force_cast
+        guard AXValueGetValue(value as! AXValue, .cgSize, &size) else { return nil }
+
+        return size
     }
 
     func setSize(_ size: CGSize) -> AXError {

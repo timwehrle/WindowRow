@@ -1,4 +1,6 @@
 import CoreGraphics
+import Foundation
+import os
 import Testing
 
 @Test func `only option scroll moves the strip and locks the swipe axis`() throws {
@@ -138,4 +140,49 @@ import Testing
         action.enqueue(in: &queue)
     }
     #expect(queue == [.width([.increase, .decrease]), .focus(2), .width([.increase, .increase])])
+}
+
+@MainActor
+@Test func `input routing passes through disabled and recorded shortcuts without delivering stale actions`(
+) async throws {
+    let routing = InputSession.Routing(lookup: Settings.Shortcuts().lookupTable, modifier: .option, recording: false)
+    var actions: [WindowAction] = []
+    let session = InputSession(routing: routing) { _, event in
+        if case let .action(action) = event { actions.append(action) }
+    }
+    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 123, keyDown: true))
+    event.flags = [.maskControl, .maskAlternate]
+    #expect(session.consume(.keyDown, event))
+    session.routing.withLock { $0.shortcuts = false }
+    #expect(!session.consume(.keyDown, event))
+    session.routing.withLock {
+        $0.shortcuts = true
+        $0.recording = true
+    }
+    #expect(!session.consume(.keyDown, event))
+    #expect(!session.consume(.tapDisabledByTimeout, event))
+    #expect(!session.consume(.tapDisabledByUserInput, event))
+    await withCheckedContinuation { continuation in
+        DispatchQueue.main.async { continuation.resume() }
+    }
+    #expect(actions == [.focus(-1)])
+}
+
+@Test func `stopping input releases a sleeping or starting worker promptly`() async throws {
+    for delay in [0, 30] {
+        let session = InputSession(routing: .init(lookup: [:], modifier: .none, recording: false)) { _, _ in }
+        var context = CFMachPortContext()
+        let port = try #require(CFMachPortCreate(nil, { _, _, _, _ in }, &context, nil))
+        let worker = try #require(session.startWorker(tap: port))
+
+        if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+        session.stop()
+        session.stop()
+        let deadline = ContinuousClock.now + .milliseconds(400)
+        while !worker.isFinished, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(worker.isFinished)
+        #expect(!CFMachPortIsValid(port))
+    }
 }

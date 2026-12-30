@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @ObservationIgnored private var setupWindow: NSWindow?
     @ObservationIgnored private var trialExpiredWindow: NSWindow?
+    @ObservationIgnored private var destructionCheck: Task<Void, Never>?
     @ObservationIgnored private var accessCheck: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -65,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func observeSystemEvents() {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowFocusChanged(_:)), name: .windowFocusChanged, object: nil)
+        center.addObserver(self, selector: #selector(elementDestroyed), name: .elementDestroyed, object: nil)
         center.addObserver(self, selector: #selector(windowsChanged), name: .windowStructureChanged, object: nil)
         center.addObserver(
             self, selector: #selector(refresh), name: NSApplication.didChangeScreenParametersNotification, object: nil
@@ -104,6 +106,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func applicationActivated(_ notification: Notification) {
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         manager.focusChanged(pid: app?.processIdentifier)
+    }
+
+    @objc private func elementDestroyed() {
+        // App-wide notifications include non-window UI. Coalesce bursts and
+        // let the inventory signature decide whether an AX scan is necessary.
+        guard destructionCheck == nil else { return }
+
+        destructionCheck = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(40))
+            self?.destructionCheck = nil
+            self?.manager.checkInventory()
+        }
     }
 
     @objc private func windowsChanged() {
@@ -222,6 +236,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         accessCheck?.cancel()
         accessCheck = nil
         setupWindow = nil
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        manager.shutdown()
+        Task {
+            await manager.desktop.finishMotion(cancelled: true)
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {

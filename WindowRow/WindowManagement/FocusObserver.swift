@@ -3,6 +3,7 @@ import Foundation
 
 extension Notification.Name {
     static let windowFocusChanged = Notification.Name("WindowRow.windowFocusChanged")
+    static let elementDestroyed = Notification.Name("WindowRow.elementDestroyed")
     static let windowStructureChanged = Notification.Name("WindowRow.windowStructureChanged")
 }
 
@@ -45,9 +46,11 @@ actor FocusObserver {
             let result = AXObserverCreate(pid, { _, element, notification, _ in
                 var source: pid_t = 0
                 AXUIElementGetPid(element, &source)
-                let name: Notification.Name = (notification as String) == kAXFocusedWindowChangedNotification
-                    ? .windowFocusChanged
-                    : .windowStructureChanged
+                let name: Notification.Name = switch notification as String {
+                case kAXFocusedWindowChangedNotification: .windowFocusChanged
+                case kAXUIElementDestroyedNotification: .elementDestroyed
+                default: .windowStructureChanged
+                }
                 NotificationCenter.default.post(name: name, object: source == 0 ? nil : NSNumber(value: source))
             }, &created)
             guard result == .success, let created else { return }
@@ -93,7 +96,7 @@ actor FocusObserver {
     }
 }
 
-/// Only the latest selection is raised once navigation and motion settle.
+/// Only the latest selection is raised once the input queue drains.
 /// An activation notification can arrive after the next shortcut has begun.
 struct FocusCoordinator {
     private(set) var pending: FocusTarget?
@@ -109,6 +112,10 @@ struct FocusCoordinator {
         self.pending = nil
         issued = pending
         return pending
+    }
+
+    func expectsActivation(of pid: pid_t) -> Bool {
+        issued?.pid == pid
     }
 
     func shouldYield(to frontmost: pid_t?, navigating: Bool) -> Bool {
@@ -129,8 +136,13 @@ enum FocusSample {
     case unavailable
     case observed(CGWindowID?)
 
-    mutating func read(_ lookup: () throws(AXTimeout) -> CGWindowID?) throws(AXTimeout) {
-        self = try .observed(lookup())
+    mutating func read(_ lookup: () throws(AXTimeout) -> CGWindowID?) {
+        do {
+            self = try .observed(lookup())
+        } catch {
+            // Focus is optional. Keep the process's geometry usable during activation.
+            self = .unavailable
+        }
     }
 
     func window(fallback: CGWindowID? = nil) -> CGWindowID? {

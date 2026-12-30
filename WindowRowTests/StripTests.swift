@@ -94,7 +94,8 @@ private extension Strip {
         neighbors: [.init(x: 0, y: 0, width: 1200, height: 900)]
     )
     let frame = screen.frame(offset: -594, width: 582)
-    #expect(frame.minX == 2399)
+    #expect(frame.minY == 899)
+    #expect(!frame.intersects(screen.viewport))
     #expect(!frame.intersects(screen.neighbors[0]))
 }
 

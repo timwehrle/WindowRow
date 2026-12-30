@@ -11,6 +11,16 @@ struct Drag: Sendable {
     var held = true
     var didDrag = false
 
+    /// A click has no geometry to reconcile. Keep a completed drag only until
+    /// the release scan has captured its initial bounds.
+    var released: Drag? {
+        guard didDrag else { return nil }
+
+        var result = self
+        result.held = false
+        return result
+    }
+
     func moved(to frame: CGRect, continuing: Bool) -> Bool {
         guard didDrag, frame.size == initial.size else { return false }
 
@@ -28,7 +38,8 @@ struct Drag: Sendable {
         )
     }
 
-    static func begin(at time: TimeInterval, windowNumber number: Int) -> Drag? {
+    @concurrent
+    static func begin(at time: TimeInterval, windowNumber number: Int) async -> Drag? {
         guard let id = CGWindowID(exactly: number), id != 0,
               let frame = currentWindowFrame(id)
         else { return nil }
@@ -41,9 +52,12 @@ struct Drag: Sendable {
 final class DragMonitor {
     private var monitor: Any?
     private(set) var drag: Drag?
+    private var lookup: Task<Void, Never>?
+    private var pendingDrag = false
+    var trackingChanged: (() -> Void)?
     private var lastUpdate = 0.0
 
-    var isActive: Bool { drag != nil }
+    var isHolding: Bool { drag?.held == true || lookup != nil }
 
     func start(
         canTrack: @escaping () -> Bool,
@@ -61,37 +75,62 @@ final class DragMonitor {
             switch event.type {
             case .leftMouseDown:
                 onBeginOrEnd()
-                drag = Drag.begin(at: event.timestamp, windowNumber: windowUnderPointer())
+                clear()
+                let number = windowUnderPointer()
+                let time = event.timestamp
+                lookup = Task { [weak self] in
+                    let initial = await Drag.begin(at: time, windowNumber: number)
+                    guard let self, !Task.isCancelled else { return }
+
+                    lookup = nil
+                    drag = initial
+                    drag?.didDrag = pendingDrag
+                    trackingChanged?()
+
+                    if pendingDrag, drag != nil { onUpdate() }
+                }
+                trackingChanged?()
                 lastUpdate = 0
-            case .leftMouseUp where drag != nil:
+            case .leftMouseUp where isHolding:
                 onBeginOrEnd()
-                drag?.held = false
+                release()
                 onUpdate()
-            case .leftMouseDragged where drag != nil && event.timestamp - lastUpdate >= 0.05:
+            case .leftMouseDragged where isHolding && event.timestamp - lastUpdate >= 0.05:
                 onDrag()
+                pendingDrag = true
                 drag?.didDrag = true
                 lastUpdate = event.timestamp
-                onUpdate()
+
+                if drag != nil { onUpdate() }
             default:
                 break
             }
         }
     }
 
+    private func release() {
+        lookup?.cancel()
+        lookup = nil
+        drag = drag?.released
+        trackingChanged?()
+    }
+
     func syncMouseState() {
-        if NSEvent.pressedMouseButtons & 1 == 0 {
-            drag?.held = false
-        }
+        if isHolding, NSEvent.pressedMouseButtons & 1 == 0 { release() }
     }
 
     func finishReleasedDrag() {
         if drag?.held == false {
-            drag = nil
+            clear()
         }
     }
 
     func clear() {
+        lookup?.cancel()
+        lookup = nil
+        pendingDrag = false
         drag = nil
+        trackingChanged?()
     }
 
     func stop() {
@@ -99,7 +138,7 @@ final class DragMonitor {
             NSEvent.removeMonitor(monitor)
         }
         monitor = nil
-        drag = nil
+        clear()
     }
 }
 
@@ -116,6 +155,32 @@ private func windowFrame(_ info: [String: Any]) -> CGRect? {
     return CGRect(dictionaryRepresentation: bounds)
 }
 
+/// WindowServer can wait for an outstanding Core Animation transaction for
+/// hundreds of milliseconds. Serialize these reads separately from Desktop so
+/// a cancelled scan cannot hold up the next shortcut or queue concurrent reads.
+actor WindowInventoryReader {
+    func current(
+        on screens: [CGDirectDisplayID: DisplayArea],
+        rules: [String: Settings.ApplicationRule]
+    ) -> WindowInventory? {
+        guard !Task.isCancelled,
+              let snapshot = CGWindowListCopyWindowInfo(
+                  [.optionAll, .excludeDesktopElements], kCGNullWindowID
+              ) as? [[String: Any]], !Task.isCancelled else { return nil }
+
+        var inventory = WindowInventory(snapshot, screens: screens)
+        let allowed = Set(inventory.processes.filter { pid in
+            guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+
+            return app.activationPolicy == .regular || app.bundleIdentifier.flatMap { rules[$0] } == .tile
+        })
+        inventory.processes.removeAll { !allowed.contains($0) }
+        inventory.owners = inventory.owners.filter { allowed.contains($0.value) }
+        inventory.bounds = inventory.bounds.filter { inventory.owners[$0.key] != nil }
+        return inventory
+    }
+}
+
 struct WindowInventory {
     var existing: Set<CGWindowID> = []
     var bounds: [CGWindowID: CGRect] = [:]
@@ -123,16 +188,6 @@ struct WindowInventory {
     var processes: [pid_t] = []
 
     private(set) var hasMissionControlBackdrop = false
-
-    static func current(on screens: [CGDirectDisplayID: DisplayArea]) -> WindowInventory? {
-        guard !Task.isCancelled,
-              let snapshot = CGWindowListCopyWindowInfo(
-                  [.optionAll, .excludeDesktopElements], kCGNullWindowID
-              ) as? [[String: Any]]
-        else { return nil }
-
-        return WindowInventory(snapshot, screens: screens)
-    }
 
     init(_ snapshot: [[String: Any]], screens: [CGDirectDisplayID: DisplayArea] = [:]) {
         var seenProcesses: Set<pid_t> = []
@@ -149,7 +204,7 @@ struct WindowInventory {
             existing.insert(id)
             guard info[kCGWindowIsOnscreen as String] as? Bool == true,
                   let alpha = info[kCGWindowAlpha as String] as? Double, alpha > 0,
-                  let frame = windowFrame(info)
+                  let frame = windowFrame(info), frame.width >= 50, frame.height >= 50
             else { continue }
 
             bounds[id] = frame
@@ -169,18 +224,32 @@ struct FocusTarget: Sendable {
 
 /// Resolve a separate AX handle so activation never changes a frame writer's timeout.
 actor WindowFocus {
+    private var cachedPID: pid_t?
+    private var cached: [CGWindowID: AXUIElement] = [:]
+
     func activate(_ target: FocusTarget, frontmost: pid_t?) {
         guard !Task.isCancelled else { return }
 
         let app = AXUIElementCreateApplication(target.pid)
         AXUIElementSetMessagingTimeout(app, 0.1)
         do {
+            if cachedPID == target.pid, let window = cached[target.id], try window.windowID() == target.id,
+               !Task.isCancelled
+            {
+                try window.activate(app: app, bringForward: target.pid != frontmost)
+                return
+            }
+            cachedPID = target.pid
+            cached.removeAll(keepingCapacity: true)
             guard let items = try app.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return }
 
             for window in items {
                 guard !Task.isCancelled else { return }
+                guard let id = try window.windowID() else { continue }
 
-                if try window.windowID() == target.id, !Task.isCancelled {
+                cached[id] = window
+
+                if id == target.id, !Task.isCancelled {
                     try window.activate(app: app, bringForward: target.pid != frontmost)
                     return
                 }

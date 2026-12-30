@@ -36,13 +36,13 @@ import Testing
     let samples = OSAllocatedUnfairLock<[CGRect?]>(initialState: [
         previous, previous, target, nil, target, previous, target, target
     ])
-    let ready = await ring.waitForPlacement { id in
+    let ready = await ring.confirmedFrame { id in
         #expect(id == 42)
         return samples.withLock { frames in
             frames.isEmpty ? nil : frames.removeFirst()
         }
     }
-    #expect(ready)
+    #expect(ready == target)
     #expect(samples.withLock { $0.isEmpty })
 }
 
@@ -62,4 +62,20 @@ import Testing
     #expect(panel.current == nil)
     panel.clear()
     #expect(panel.requested == nil)
+}
+
+@Test func `border follows the accepted size after a Space switch`() async {
+    let target = CGRect(x: 6, y: 36, width: 1200, height: 900)
+    let actual = CGRect(x: 7, y: 36, width: 900, height: 899)
+    let ring = FocusRing(id: 42, frame: target)
+    let frame = await ring.confirmedFrame { _ in actual }
+    #expect(frame == actual)
+}
+
+@Test func `confirmation falls back to the last observed origin after a timeout`() async {
+    let target = CGRect(x: 6, y: 36, width: 1200, height: 900)
+    let actual = target.offsetBy(dx: 20, dy: 0)
+    let ring = FocusRing(id: 42, frame: target)
+    let frame = await ring.confirmedFrame { _ in actual }
+    #expect(frame == actual)
 }

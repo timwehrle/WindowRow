@@ -13,7 +13,7 @@ extension NSScreen {
 
             var area = screen.visibleFrame.insetBy(dx: padding, dy: padding)
             area.origin.y = top - area.maxY
-            areas[id] = DisplayArea(bounds: CGDisplayBounds(id), viewport: area, gap: gap)
+            areas[id] = DisplayArea(bounds: CGDisplayBounds(id), viewport: area.alignedToPoints, gap: gap)
         }
         for id in areas.keys {
             let neighbors = areas.compactMap { $0.key == id ? nil : $0.value.bounds }
@@ -35,6 +35,17 @@ extension NSScreen {
 
     var preferredFrameRateRange: CAFrameRateRange {
         Self.preferredFrameRateRange(for: maximumFramesPerSecond)
+    }
+}
+
+extension CGRect {
+    var alignedToPoints: CGRect {
+        CGRect(
+            x: minX.rounded(),
+            y: minY.rounded(),
+            width: maxX.rounded() - minX.rounded(),
+            height: maxY.rounded() - minY.rounded()
+        )
     }
 }
 
@@ -77,6 +88,14 @@ struct DisplayArea: Equatable, Sendable {
         if neighbors.contains(where: { $0.intersects(frame) }) {
             // A shared edge would place a parked window on the next display.
             if hiddenLeft || hiddenRight {
+                // Keep the column on its own side when the row fills the display.
+                // A sliver along the bottom remains discoverable without covering the row.
+                var parked = frame
+                parked.origin.x = hiddenLeft ? bounds.minX : bounds.maxX - frame.width
+                parked.origin.y = bounds.maxY - 1
+
+                if !neighbors.contains(where: { $0.intersects(parked) }) { return parked }
+
                 frame.origin.x = hiddenLeft ? right : left
 
                 if !neighbors.contains(where: { $0.intersects(frame) }) {

@@ -7,12 +7,13 @@ struct WindowPlacement {
     var cornerRadius: Double?
     private var resize: ResizeAttempt?
     private var attemptedResize = false
+    private var pendingWidth: WidthObservation?
+    private var viewportHeight: CGFloat?
     private var limits: [WidthObservation] = []
 
     private struct WidthObservation {
         let requested: CGFloat
         let accepted: CGFloat
-        let retryAfter: TimeInterval
     }
 
     private struct ResizeAttempt {
@@ -66,7 +67,6 @@ struct WindowPlacement {
     }
 
     mutating func observe(_ actual: CGRect) {
-        if actual.height != frame.height { limits.removeAll() }
         frame = actual
         defer { attemptedResize = false }
 
@@ -74,23 +74,42 @@ struct WindowPlacement {
         limits.removeAll {
             $0.requested > $0.accepted ? actual.width > $0.accepted : actual.width < $0.accepted
         }
+
+        if let pendingWidth {
+            // Validate an unchanged AX reply against the next WindowServer sample.
+            if pendingWidth.accepted == actual.width {
+                remember(pendingWidth)
+            }
+            self.pendingWidth = nil
+        }
         guard let resize else { return }
 
         if actual.size == resize.target {
             self.resize = nil
-        } else if attemptedResize, let deadline = resize.retryAfter, actual.size == resize.observed,
+        } else if attemptedResize, resize.retryAfter != nil, actual.size == resize.observed,
                   actual.width != resize.target.width
         {
-            limits.removeAll { $0.requested == resize.target.width }
-            limits.append(WidthObservation(
-                requested: resize.target.width, accepted: actual.width, retryAfter: deadline
-            ))
+            remember(WidthObservation(requested: resize.target.width, accepted: actual.width))
         }
+    }
+
+    private mutating func remember(_ observation: WidthObservation) {
+        limits.removeAll { $0.requested == observation.requested }
+        limits.append(observation)
+    }
+
+    func layoutWidth(for requested: Int, height: CGFloat?) -> Int? {
+        if viewportHeight == height, let pendingWidth, pendingWidth.requested == CGFloat(requested) {
+            return Int(pendingWidth.accepted.rounded())
+        }
+        return constrainedWidth(for: requested, height: height)
     }
 
     /// A single mismatch can be terminal cell rounding. Only infer a minimum
     /// or maximum when two different requests stop at the same width.
-    func constrainedWidth(for requested: Int) -> Int? {
+    func constrainedWidth(for requested: Int, height: CGFloat? = nil) -> Int? {
+        if let height, height != viewportHeight { return nil }
+
         let width = CGFloat(requested)
         for limit in limits {
             if limit.requested == width { return Int(limit.accepted.rounded()) }
@@ -116,6 +135,73 @@ struct WindowPlacement {
         observe(actual)
     }
 
+    /// A changed width is usable immediately. An unchanged response may be an
+    /// asynchronous app that hasn't processed the request yet.
+    mutating func readBackSize(_ size: CGSize, final: Bool) {
+        guard attemptedResize, let resize, size.width > 0, size.height > 0 else { return }
+
+        observe(CGRect(origin: frame.origin, size: size))
+
+        guard final, size.width != resize.target.width else { return }
+
+        let mismatch = WidthObservation(requested: resize.target.width, accepted: size.width)
+
+        if size.width == resize.observed.width {
+            pendingWidth = mismatch
+        } else {
+            remember(mismatch)
+        }
+    }
+
+    /// While an app is clamping consecutive animation steps, keep the next
+    /// column against the last accepted edge. A reversal can move away freely.
+    func spacingWidth(for step: Int) -> Int {
+        guard let resize, !attemptedResize else { return step }
+
+        let accepted = Int(frame.width.rounded())
+
+        if resize.target.width > frame.width + 1 { return min(step, accepted) }
+
+        if resize.target.width < frame.width - 1 { return max(step, accepted) }
+        return step
+    }
+
+    func resolvedSize(_ size: CGSize) -> CGSize {
+        var result = size
+
+        if let width = constrainedWidth(for: Int(size.width.rounded()), height: size.height) {
+            result.width = CGFloat(width)
+        }
+
+        if let resize, resize.retryAfter != nil, resize.observed == frame.size,
+           size.height == resize.target.height, result.width == frame.width
+        {
+            result.height = frame.height
+        }
+        return result
+    }
+
+    /// Verify only the last visible slide position. Some apps acknowledge the
+    /// write while still reporting the prior frame. Bound correction to one write.
+    mutating func movePosition(
+        to point: CGPoint, verify: Bool,
+        setPosition: (CGPoint) -> AXError, readPosition: () -> CGPoint?
+    ) -> AXError {
+        guard frame.origin != point else { return .success }
+
+        let result = setPosition(point)
+        guard result == .success else { return result }
+
+        frame.origin = point
+        guard verify, let actual = readPosition(),
+              abs(actual.x - point.x) >= 1 || abs(actual.y - point.y) >= 1 else { return .success }
+
+        let correction = setPosition(point)
+
+        if correction != .success { frame.origin = actual }
+        return correction
+    }
+
     mutating func recordPosition(_ point: CGPoint) {
         frame.origin = point
     }
@@ -126,12 +212,13 @@ struct WindowPlacement {
         setSize: (CGSize) -> AXError,
         setPosition: (CGPoint) -> AXError
     ) -> AXError {
-        limits.removeAll { now >= $0.retryAfter || target.height != frame.height }
-        var target = target
-
-        if target.height == frame.height, let width = constrainedWidth(for: Int(target.width.rounded())) {
-            target.size.width = CGFloat(width)
+        if viewportHeight != target.height {
+            limits.removeAll()
+            pendingWidth = nil
+            viewportHeight = target.height
         }
+        var target = target
+        target.size = resolvedSize(target.size)
         var result = AXError.success
 
         // Some apps limit the new width to the space right of their current origin.
@@ -149,6 +236,7 @@ struct WindowPlacement {
             // Apps can report success but clamp the size. After two identical
             // requests, probe occasionally in case the constraint has changed.
             if !repeated || now >= (resize?.retryAfter ?? 0) {
+                pendingWidth = nil
                 attemptedResize = true
                 resize = ResizeAttempt(
                     target: target.size, observed: frame.size, retryAfter: repeated ? now + 10 : nil

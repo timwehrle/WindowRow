@@ -163,7 +163,11 @@ struct Strip {
 
         if let resize {
             let adjacent = neighbor(for: resize)
-            adjustWidths(resize, neighbor: initialLayout || adjacent == divider ? adjacent : nil)
+            adjustWidths(
+                resize,
+                neighbor: initialLayout || adjacent == divider ? adjacent : nil,
+                constrainedWidth: constrainedWidth
+            )
         }
         let previousFocus = focus
 
@@ -322,7 +326,11 @@ struct Strip {
         widths[id] = width
     }
 
-    private mutating func adjustWidths(_ resize: Resize, neighbor: CGWindowID?) {
+    private mutating func adjustWidths(
+        _ resize: Resize,
+        neighbor: CGWindowID?,
+        constrainedWidth: (CGWindowID, Int) -> Int?
+    ) {
         guard order.contains(resize.id) else { return }
 
         autoFill = false
@@ -336,8 +344,11 @@ struct Strip {
         // same mouse position must not apply the divider movement twice.
         let total = width(of: resize.id) + width(of: neighbor)
         let adjusted = max(total - viewport, min(requested, total - 64))
-        setFixedWidth(adjusted, for: resize.id)
-        setFixedWidth(total - adjusted, for: neighbor)
+        let remaining = total - adjusted
+        let accepted = constrainedWidth(neighbor, remaining) ?? remaining
+        let proposed = min(viewport, max(64, total - accepted))
+        setFixedWidth(constrainedWidth(resize.id, proposed) ?? proposed, for: resize.id)
+        setFixedWidth(accepted, for: neighbor)
     }
 
     private func visibleNeighbor(for resize: Resize) -> CGWindowID? {
@@ -366,6 +377,23 @@ struct Strip {
 }
 
 extension Strip {
+    mutating func reconcileWidths(_ accepted: (CGWindowID, Int) -> Int?) -> Bool {
+        var changed = false
+        for id in order {
+            guard let actual = accepted(id, requestedWidth(of: id)), actual != width(of: id) else { continue }
+
+            widths[id] = actual
+            changed = true
+        }
+        guard changed else { return false }
+
+        updateOffsets(gap: gap)
+        scroll = min(end, scroll)
+
+        if !manualScroll, let focus { select(focus, from: scroll) }
+        return true
+    }
+
     func edge(first: Bool, available: (CGWindowID) -> Bool = { _ in true }) -> CGWindowID? {
         first ? order.first(where: available) : order.last(where: available)
     }

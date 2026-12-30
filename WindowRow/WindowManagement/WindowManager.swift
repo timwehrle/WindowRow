@@ -35,29 +35,37 @@ final class WindowManager {
         desktop: desktop,
         canSettle: { [weak self] in self?.navigation == nil },
         onFrame: { [weak self] ring in
-            guard let self, let ring, ring != focusPanel.requested else { return }
+            guard let self, ring != focusPanel.requested else { return }
 
             focusPanel.apply(ring, settings: settings.focus)
         },
-        onSettled: { [weak self] ring in
-            guard let self else { return }
-
-            if ring != focusPanel.requested {
-                focusPanel.apply(ring, settings: settings.focus)
-            }
-            settleNavigation()
+        onSettled: { [weak self] reconcile in
+            if reconcile { self?.settleNavigation() } else { self?.drainPending() }
         }
     )
     @ObservationIgnored private var navigation: Task<Void, Never>?
-    @ObservationIgnored private var transition = Transition.none
+    @ObservationIgnored private var transition = Transition.none { didSet { syncRouting() } }
     @ObservationIgnored private let missionControl = MissionControlObserver()
     @ObservationIgnored private let focus = WindowFocus()
-    @ObservationIgnored private let observer = FocusObserver()
+    @ObservationIgnored let observer = FocusObserver()
     @ObservationIgnored private var activation: Task<Void, Never>?
     @ObservationIgnored private var focusRequests = FocusCoordinator()
+    @ObservationIgnored private var fullscreenDisplays: Set<CGDirectDisplayID> = []
+    @ObservationIgnored private var deferredActions: [WindowAction] = []
     @ObservationIgnored private var actions: [WindowAction] = []
     @ObservationIgnored private var scrollDisplay: CGDirectDisplayID?
-    @ObservationIgnored private var areas: [CGDirectDisplayID: DisplayArea] = [:]
+    @ObservationIgnored var areas: [CGDirectDisplayID: DisplayArea] = [:] {
+        didSet { if oldValue != areas { syncRouting() } }
+    }
+
+    private func syncRouting() {
+        let available = !dragMonitor.isHolding && !areas.isEmpty && transition == .none
+        let scrollAreas = areas.compactMap { fullscreenDisplays.contains($0.key) ? nil : $0.value.bounds }
+        input.setRouting(
+            shortcuts: transition == .space || (available && !scrollAreas.isEmpty),
+            scrollAreas: available ? scrollAreas : []
+        )
+    }
 
     @ObservationIgnored private let dragMonitor = DragMonitor()
 
@@ -118,6 +126,7 @@ final class WindowManager {
         )
 
         if refresh == nil {
+            dragMonitor.trackingChanged = { [weak self] in self?.syncRouting() }
             dragMonitor.start(
                 canTrack: { [weak self] in self?.transition == Transition.none },
                 windowUnderPointer: { [weak self] in self?.focusPanel.windowUnderPointer() ?? 0 },
@@ -135,6 +144,7 @@ final class WindowManager {
         }
 
         state = .running
+        syncRouting()
         update()
         guard state == .running else { return }
 
@@ -222,17 +232,26 @@ final class WindowManager {
             }
         }
     }
+}
 
+extension WindowManager {
     private func requestFocus(_ target: FocusTarget) {
         activation?.cancel()
         activation = nil
         focusRequests.select(target)
     }
 
+    private func reconcileNavigation() {
+        // Submit the panel's last transaction before WindowServer synchronizes
+        // the window list. Never flush on intermediate animation frames.
+        if !frameLoop.isRunning, focusPanel.current != nil { CATransaction.flush() }
+        refreshIfIdle()
+    }
+
     func settleNavigation() {
-        guard navigation == nil, !frameLoop.isRunning else { return }
+        guard navigation == nil else { return }
         guard let target = focusRequests.takeTarget() else {
-            refreshIfIdle()
+            reconcileNavigation()
             return
         }
 
@@ -245,12 +264,21 @@ final class WindowManager {
             activation = nil
 
             if let ring = focusPanel.current, ring.id == target.id { focusPanel.apply(ring, settings: settings.focus) }
-            refreshIfIdle()
+            reconcileNavigation()
         }
     }
 
-    private var fallbackDisplay: CGDirectDisplayID? {
+    var fallbackDisplay: CGDirectDisplayID? {
         NSScreen.main?.displayID ?? areas.keys.min()
+    }
+
+    private func navigationDisplay(preferred: CGDirectDisplayID?) -> CGDirectDisplayID? {
+        if let preferred {
+            return areas[preferred] != nil && !fullscreenDisplays.contains(preferred) ? preferred : nil
+        }
+
+        if let main = fallbackDisplay, areas[main] != nil, !fullscreenDisplays.contains(main) { return main }
+        return areas.keys.filter { !fullscreenDisplays.contains($0) }.min()
     }
 
     @discardableResult
@@ -258,8 +286,13 @@ final class WindowManager {
         if action == .togglePause {
             return togglePause()
         }
-        guard state == .running, transition == .none, !dragMonitor.isActive, !areas.isEmpty,
-              let fallback = fallbackDisplay
+
+        if state == .running, transition == .space {
+            action.enqueue(in: &deferredActions)
+            return true
+        }
+        guard state == .running, transition == .none, !dragMonitor.isHolding,
+              let fallback = navigationDisplay(preferred: display)
         else { return false }
 
         frameLoop.clearScrollTarget()
@@ -279,7 +312,6 @@ final class WindowManager {
         }
         let scan = worker?.task
         let lookup = focusLookup
-        pending = nil
         frameLoop.clearPendingDeltas()
         navigation = Task { [weak self] in
             await scan?.value
@@ -290,8 +322,9 @@ final class WindowManager {
     }
 
     func scroll(at point: CGPoint, sample: ScrollGesture.Sample) -> Bool {
-        guard state == .running, transition == .none, !dragMonitor.isActive,
-              let display = areas.first(where: { $0.value.bounds.contains(point) })?.key
+        guard state == .running, transition == .none, !dragMonitor.isHolding,
+              let display = areas.first(where: { $0.value.bounds.contains(point) })?.key,
+              !fullscreenDisplays.contains(display)
         else { return false }
 
         if !settings.freeScrolling {
@@ -311,11 +344,9 @@ final class WindowManager {
         if worker?.interruptible == true {
             worker?.task.cancel()
             worker = nil
-            pending = nil
         }
         focusLookup?.cancel()
         focusLookup = nil
-        focusPanel.clear()
         frameLoop.enqueueScroll(amount: amount, on: display, direct: sample.precise)
         return true
     }
@@ -386,7 +417,13 @@ extension WindowManager {
         // Let update coalesce a follow-up behind that scan.
         guard transition == .none else { return update(reason: .focusChanged) }
 
-        if refresh == nil, !dragMonitor.isActive, navigation == nil, worker == nil, let frontmost {
+        // The settling scan verifies our activation, including same-app window changes.
+        // A duplicate AX lookup here would hold up the next shortcut.
+        if let frontmost, focusRequests.expectsActivation(of: frontmost), activation != nil || frameLoop.isRunning {
+            return refreshIfIdle(reason: .focusChanged)
+        }
+
+        if refresh == nil, !dragMonitor.isHolding, navigation == nil, worker == nil, let frontmost {
             // Coalesce duplicate activation + AX focus notifications into one fast lookup
             // and allow retargeting an ongoing focus slide without a full desktop scan.
             focusLookup?.cancel()
@@ -420,17 +457,30 @@ extension WindowManager {
         Task { [observer] in await observer.remove(pid) }
     }
 
+    func checkInventory() { refreshIfIdle(reason: .inventoryChanged) }
+
     func windowsChanged() { refreshIfIdle(reason: .windowsChanged) }
 
     private func refreshIfIdle(reason: ScanReason = .windowsChanged) {
-        // Switching apps via a shortcut emits activation notifications. The final
-        // animation frame already requests a scan, so avoid blocking it with another.
-        if !frameLoop.isRunning, navigation == nil { update(reason: reason) }
+        guard state == .running, transition != .missionControl else { return }
+        guard !frameLoop.isRunning, navigation == nil, activation == nil else {
+            deferScan(reason)
+            return
+        }
+
+        update(reason: reason)
+    }
+
+    private func deferScan(_ reason: ScanReason) {
+        guard reason != .poll else { return }
+
+        pending = pending.map { $0.merged(with: reason) } ?? reason
     }
 
     func missionControlEntered() {
         guard state == .running, transition != .missionControl else { return }
 
+        deferredActions.removeAll()
         beginTransition(.missionControl)
         startMissionControlWatchdog()
     }
@@ -450,6 +500,7 @@ extension WindowManager {
     func desktopChanged() {
         guard state == .running else { return }
 
+        DisplaySpaces.invalidateIdentifiers()
         areas.removeAll()
 
         if transition != .missionControl { beginTransition(.space) }
@@ -486,32 +537,33 @@ extension WindowManager {
         }
     }
 
+    func accessLost() {
+        pause()
+        state = .setup
+    }
+
     func update(reason: ScanReason = .windowsChanged) {
         guard state == .running, transition != .missionControl else { return }
         guard hasAccess else {
-            pause()
-            state = .setup
+            accessLost()
             return
         }
-        guard navigation == nil, activation == nil else { return }
-
-        if let refresh {
-            return refresh(Double(settings.padding))
-        }
+        guard navigation == nil, activation == nil else { return deferScan(reason) }
 
         dragMonitor.syncMouseState()
 
         // Coalesce bursts, preserving the highest-priority intent.
         // Discard a redundant poll while a scan or focus lookup is already running.
         guard worker == nil, focusLookup == nil else {
-            if !reason.isPoll {
-                pending = pending.map { $0.merged(with: reason) } ?? reason
-            }
+            deferScan(reason)
             return
         }
 
         let effectiveReason = pending.map { $0.merged(with: reason) } ?? reason
         pending = nil
+
+        if let refresh { return refresh(Double(settings.padding)) }
+
         areas = NSScreen.displayAreas(padding: Double(settings.padding), gap: settings.gap)
         guard !areas.isEmpty else { return }
 
@@ -535,8 +587,7 @@ extension WindowManager {
     }
 
     private func drainPending() {
-        // Defer structural scans until an active animation settles; the final
-        // animation frame already requests reconciliation.
+        // Static writes also notify us at settlement, without forcing a fresh scan.
         guard let next = pending, next.isSwitching || (!frameLoop.isRunning && navigation == nil) else { return }
 
         pending = nil
@@ -544,78 +595,30 @@ extension WindowManager {
     }
 
     private func applySelection(_ selection: Desktop.Selection) {
-        if selection.moving || frameLoop.isRunning {
-            focusPanel.clear()
-            frameLoop.start(on: selection.display)
-        } else {
-            focusPanel.apply(selection.ring, settings: settings.focus)
-        }
+        focusPanel.apply(selection.ring, settings: settings.focus)
+
+        if selection.moving { frameLoop.start(on: selection.display) }
 
         if let target = selection.target { requestFocus(target) }
         indicator.refresh(selection.presentation)
+        syncRouting()
     }
 
-    private func apply(_ snapshot: Desktop.Snapshot, settled: CGDirectDisplayID?) {
+    func apply(_ snapshot: Desktop.Snapshot, settled: CGDirectDisplayID?) {
         focusRequests.didScan()
 
-        if let display = snapshot.motion {
-            focusPanel.clear()
-            frameLoop.start(on: display)
-        } else {
-            focusPanel.apply(snapshot.ring, settings: settings.focus)
-        }
+        focusPanel.apply(snapshot.ring, settings: settings.focus)
+
+        if let display = snapshot.motion { frameLoop.start(on: display, reconcile: false) }
+        fullscreenDisplays = snapshot.fullscreenDisplays
         indicator.refresh(snapshot.presentation, switching: transition == .space)
         transition = .none
         finishScroll(on: settled, target: snapshot.target)
-    }
 
-    private func scan(
-        drag: Drag?, settled: CGDirectDisplayID?, reason: ScanReason
-    ) async -> Desktop.Snapshot? {
-        var previous: SpaceScan?
-        var observedPID: pid_t?
-        let quickAttempts = 8
-        var attempts = 0
-        while !Task.isCancelled {
-            let current = NSScreen.displayAreas(padding: Double(settings.padding), gap: settings.gap)
-            areas = current.isEmpty ? areas : current
-            guard let fallback = fallbackDisplay else { return nil }
+        let queued = deferredActions
+        deferredActions.removeAll()
 
-            let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-
-            if pid != observedPID {
-                observedPID = pid
-                Task { [observer] in await observer.observe(pid) }
-            }
-            let request = Desktop.ScanRequest(
-                screens: areas, frontmost: pid, fallback: fallback, reason: reason,
-                settings: settings, drag: drag, scrolled: settled,
-                animated: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            )
-            switch await desktop.tile(request, previous: previous) {
-            case .missionControl:
-                if !Task.isCancelled { missionControlEntered() }
-                return nil
-            case let .ready(snapshot): return snapshot
-            case let .retry(sample):
-                previous = sample
-                attempts += 1
-                // Keep a slow recovery scan alive during a switch even with a long poll interval.
-                // Never enable navigation against the previous Space's windows.
-                guard attempts < quickAttempts || reason.isSwitching else { return nil }
-                guard hasAccess else {
-                    pause()
-                    state = .setup
-                    return nil
-                }
-
-                do {
-                    try await Task.sleep(for: .milliseconds(attempts < quickAttempts ? 80 : 500))
-                } catch { return nil }
-            case nil: return nil
-            }
-        }
-        return nil
+        for action in queued { perform(action) }
     }
 
     private func finishScroll(on display: CGDirectDisplayID?, target: FocusTarget?) {
@@ -657,6 +660,7 @@ extension WindowManager {
         polling?.cancel()
         polling = nil
         transition = .none
+        deferredActions.removeAll()
         cancelWork()
 
         if scrollEnabled {

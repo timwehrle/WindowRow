@@ -11,6 +11,7 @@ actor Desktop {
     var renderer = WindowRenderer()
     var eligibleWindows: [CGWindowID: pid_t] = [:]
     var spaces = DisplaySpaces.empty
+    private let inventory = WindowInventoryReader()
     private var recheck = RecheckBackoff()
     private var floating = FloatingWindows()
     private var existingWindows: Set<CGWindowID> = []
@@ -24,16 +25,6 @@ actor Desktop {
     private var shifts: [CGDirectDisplayID: ColumnShifts] = [:]
     private var focusedWindow: CGWindowID?
     private var lastIdleSignature: IdleSignature?
-
-    private struct IdleSignature: Equatable {
-        let spaces: DisplaySpaces
-        let bounds: [CGWindowID: CGRect]
-        let owners: [CGWindowID: pid_t]
-        let existing: Set<CGWindowID>
-        let screens: [CGDirectDisplayID: DisplayArea]
-        let frontmost: pid_t?
-        let settings: Settings
-    }
 
     private var animatingDisplay: CGDirectDisplayID? {
         transitions.keys.first
@@ -53,13 +44,15 @@ actor Desktop {
         groups.values.contains { $0.contains(id) }
     }
 
-    private func settledFocusRing() -> FocusRing? {
-        guard heldWindow == nil, animatingDisplay == nil, let id = focusedWindow,
-              !renderer.isMoving(id) else { return nil }
+    private func focusRing() -> FocusRing? {
+        guard heldWindow == nil, let id = focusedWindow, let display = focusedDisplay,
+              let area = screens[display], spaces.active[display]?.isFullscreen != true else { return nil }
 
-        renderer.confirmResize(id) { currentWindowFrame(id) }
-        guard let placement = renderer.placements[id],
-              screens.values.contains(where: { placement.frame.intersects($0.viewport) }) else { return nil }
+        // Follow completed writes. A queued target can lead a slow application by several frames.
+        if !renderer.isMoving(id), transitions[display] == nil {
+            renderer.confirmResize(id) { currentWindowFrame(id) }
+        }
+        guard let placement = renderer.placements[id], placement.frame.intersects(area.viewport) else { return nil }
 
         return FocusRing(id: id, frame: placement.frame, windowRadius: placement.cornerRadius)
     }
@@ -74,27 +67,19 @@ actor Desktop {
         )
     }
 
-    struct Selection {
-        let display: CGDirectDisplayID
-        let target: FocusTarget?
-        let presentation: StripPresentation
-        let moving: Bool
-        let ring: FocusRing?
-    }
-
-    enum FocusUpdate {
-        case focused(Selection)
-        case needsScan
+    /// A slow frontmost app must not block display ticks on Desktop.
+    @concurrent
+    private static func focusedWindowID(pid: pid_t) async -> CGWindowID? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        return try? app.element(kAXFocusedWindowAttribute)?.windowID()
     }
 
     /// Lightweight fast path for Cmd+Tab and intra-app focus changes. Queries only
     /// the frontmost app and slides immediately if its focused window is already tiled.
-    func focusFrontmost(pid: pid_t, animated: Bool) -> FocusUpdate {
-        guard !Task.isCancelled, !screens.isEmpty, heldWindow == nil, transitions.isEmpty else { return .needsScan }
-
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.05)
-        guard let id = try? app.element(kAXFocusedWindowAttribute)?.windowID(),
+    func focusFrontmost(pid: pid_t, animated: Bool) async -> FocusUpdate {
+        guard !Task.isCancelled, let id = await Self.focusedWindowID(pid: pid),
+              !Task.isCancelled, !screens.isEmpty, heldWindow == nil, transitions.isEmpty,
               renderer.owners[id] == pid,
               let display = groups.first(where: { $0.value.contains(id) })?.key
         else { return .needsScan }
@@ -109,11 +94,11 @@ actor Desktop {
             lastIdleSignature = nil
             renderer.collectFrames()
             _ = focusWindow(id, on: display, key: key, animated: animated)
-            renderer.submitFrames()
+            submitFrames()
         }
         return .focused(Selection(
             display: display, target: nil, presentation: presentation(on: display),
-            moving: motionDisplay != nil, ring: settledFocusRing()
+            moving: motionDisplay != nil, ring: focusRing()
         ))
     }
 
@@ -130,6 +115,8 @@ actor Desktop {
         renderer.collectFrames()
         let focusedDisplay = focusedDisplay
         let display = scrollDisplay ?? focusedDisplay ?? fallback
+        guard spaces.active[display]?.isFullscreen != true else { return nil }
+
         let current = display == focusedDisplay ? focusedWindow : nil
         let key = spaceKey(for: display)
         let target: FocusTarget?
@@ -176,10 +163,10 @@ actor Desktop {
         case .toggleFloating, .togglePause:
             return nil
         }
-        renderer.submitFrames()
+        submitFrames()
         return Selection(
             display: display, target: target, presentation: presentation(on: display),
-            moving: motionDisplay != nil, ring: settledFocusRing()
+            moving: motionDisplay != nil, ring: focusRing()
         )
     }
 
@@ -254,7 +241,6 @@ actor Desktop {
         return true
     }
 
-    /// Defer geometry readback until all displays have settled.
     func advance(
         deltas: [CGDirectDisplayID: Int],
         direct: Set<CGDirectDisplayID>,
@@ -266,10 +252,20 @@ actor Desktop {
         defer { performance.endInterval("Frame", interval) }
         lastIdleSignature = nil
         renderer.collectFrames()
+        let retry = renderer.recovery.takeFrameRetry(now: CACurrentMediaTime())
         for display in screens.keys {
             guard !Task.isCancelled, var slide = slides[display] else { continue }
 
             let key = spaceKey(for: display)
+
+            let reconciled = transitions[display] == nil && strips[key]?.reconcileWidths { id, requested in
+                renderer.placements[id]?.layoutWidth(for: requested, height: screens[display]?.viewport.height)
+            } == true
+
+            if reconciled, let offset = strips[key]?.scroll {
+                slide = Slide(at: offset)
+                shifts[display] = nil
+            }
             let previous = slide.position
             let delta = deltas[display] ?? 0
 
@@ -288,21 +284,27 @@ actor Desktop {
                     slide.scroll(to: target, frameStart: frameStart, animated: animated && !direct.contains(display))
                 }
             }
+            let wasMoving = slide.moving
             slide.advance(to: time, frameStart: frameStart)
             slides[display] = slide
 
-            guard transitions[display] != nil || shifts[display] != nil || slide.position != previous else { continue }
+            guard retry || reconciled || transitions[display] != nil || shifts[display] != nil
+                || slide.position != previous
+            else { continue }
 
             transitions[display]?.advance(to: time, frameStart: frameStart, animated: animated)
             shifts[display]?.advance(to: time, frameStart: frameStart, animated: animated)
-            render(display, offset: slide.position, animationFrame: true)
+            render(
+                display, offset: slide.position, animationFrame: true,
+                verifyPosition: wasMoving && !slide.moving
+            )
 
             if transitions[display]?.moving == false { transitions[display] = nil }
 
             if shifts[display]?.moving == false { shifts[display] = nil }
         }
-        renderer.submitFrames()
-        return (motionDisplay != nil, settledFocusRing())
+        submitFrames()
+        return (motionDisplay != nil || renderer.recovery.hasFrameRetry, focusRing())
     }
 
     private func movingWindow(for drag: Drag?, in bounds: [CGWindowID: CGRect]) -> CGWindowID? {
@@ -318,8 +320,15 @@ actor Desktop {
 // MARK: - Desktop scans
 
 extension Desktop {
-    func tile(_ request: ScanRequest, previous: SpaceScan?) -> ScanResult? {
-        guard !Task.isCancelled, renderer.prepareScan() else { return .retry(previous) }
+    func tile(_ request: ScanRequest, previous: SpaceScan?) async -> ScanResult? {
+        guard !Task.isCancelled else { return nil }
+
+        if let drag = request.drag, drag.held, !request.reason.isSwitching {
+            return track(drag, request: request)
+        }
+        await finishMotion(cancelled: true)
+        guard !Task.isCancelled else { return nil }
+        guard renderer.prepareScan() else { return .retry(previous) }
 
         let screens = request.screens
         let start = CACurrentMediaTime()
@@ -333,7 +342,9 @@ extension Desktop {
         let displays = Array(screens.keys)
         guard let currentSpaces = DisplaySpaces.current(for: displays),
               currentSpaces.isComplete(comparedTo: spaces, displays: displays),
-              let visible = WindowInventory.current(on: screens) else { return .retry(nil) }
+              let visible = await inventory.current(on: screens, rules: request.settings.applications),
+              !Task.isCancelled, !renderer.busy
+        else { return Task.isCancelled ? nil : .retry(nil) }
 
         // Never learn window constraints from scaled Mission Control previews.
         if visible.hasMissionControlBackdrop { return .missionControl }
@@ -343,32 +354,23 @@ extension Desktop {
         let drag = sameSpaces && !request.reason.isSwitching ? request.drag : nil
         let moving = movingWindow(for: drag, in: visible.bounds)
 
-        let idleSignature = IdleSignature(
-            spaces: currentSpaces,
-            bounds: visible.bounds,
-            owners: visible.owners,
-            existing: visible.existing,
-            screens: screens,
-            frontmost: request.frontmost,
-            settings: request.settings
-        )
+        let idleSignature = request.signature(spaces: currentSpaces, inventory: visible)
 
         if canSkipIdleScan(request: request, drag: drag, previous: previous, signature: idleSignature) {
             return nil
         }
 
-        // Reorder moves live, but leave native resizes to the app until mouse-up.
-        if let drag, drag.held, moving == nil || !isTiled(drag.id) {
-            return nil
-        }
         let resize = drag.flatMap { drag in
             visible.bounds[drag.id].flatMap { drag.resize(to: $0) }
         }
 
-        let scan = scanWindows(
+        let scan = await scanWindows(
             visible, request: request, spaces: currentSpaces, now: start
         )
         guard !Task.isCancelled else { return nil }
+
+        // A gesture can submit writes while the per-process scans are suspended.
+        guard !renderer.busy else { return .retry(nil) }
 
         if let retry = validate(
             scan, spaces: currentSpaces, frames: visible.bounds, request: request, previous: previous
@@ -386,14 +388,31 @@ extension Desktop {
         return .ready(applyScan(scan, context: context))
     }
 
-    private struct ScanApplyContext {
-        let visible: WindowInventory
-        let spaces: DisplaySpaces
-        let request: ScanRequest
-        let drag: Drag?
-        let moving: CGWindowID?
-        let resize: Strip.Resize?
-        let idleSignature: IdleSignature
+    private func track(_ drag: Drag, request: ScanRequest) -> ScanResult? {
+        guard drag.didDrag, request.screens == screens,
+              let display = groups.first(where: { $0.value.contains(drag.id) })?.key,
+              DisplaySpaces.current(for: Array(screens.keys)) == spaces,
+              let frame = currentWindowFrame(drag.id),
+              movingWindow(for: drag, in: [drag.id: frame]) != nil else { return nil }
+
+        renderer.collectFrames()
+        heldWindow = drag.id
+        renderer.observeDrag(drag.id, frame: frame)
+        layout(
+            display,
+            settings: request.settings,
+            focused: focusedWindow,
+            mode: .scan(moving: drag.id, resize: nil, revealFocus: false, switched: false),
+            animated: request.animated
+        )
+        submitFrames()
+        return .ready(Snapshot(
+            presentation: presentation(on: display),
+            fullscreenDisplays: spaces.fullscreenDisplays,
+            motion: motionDisplay,
+            target: nil,
+            ring: nil
+        ))
     }
 
     private func canSkipIdleScan(
@@ -403,7 +422,7 @@ extension Desktop {
         signature: IdleSignature
     ) -> Bool {
         // Focus and AX window lists can change without any WindowServer geometry change.
-        request.reason.isPoll && drag == nil && request.scrolled == nil && previous == nil
+        request.reason.canSkipUnchanged && drag == nil && request.scrolled == nil && previous == nil
             && motionDisplay == nil && !renderer.recovery.hasPending && signature == lastIdleSignature
             && !recheck.isPending(at: CACurrentMediaTime())
     }
@@ -416,7 +435,7 @@ extension Desktop {
         let moving = tiledDrag ? context.moving : nil
         let resize = tiledDrag ? context.resize : nil
         heldWindow = context.drag?.held == true ? moving : nil
-        for display in request.screens.keys {
+        for display in request.screens.keys where spaces.active[display]?.isFullscreen != true {
             layout(
                 display,
                 settings: request.settings,
@@ -430,6 +449,7 @@ extension Desktop {
                 animated: request.animated
             )
         }
+        submitFrames()
         let target = settleFocus(on: request.scrolled, current: scan.focus.window())
         let activeDisplay = focusedDisplay ?? request.fallback
         let verifyingResize = groups.values.joined().contains { renderer.placements[$0]?.needsSizeCheck == true }
@@ -446,9 +466,10 @@ extension Desktop {
             : nil
         return Snapshot(
             presentation: presentation(on: activeDisplay),
+            fullscreenDisplays: spaces.fullscreenDisplays,
             motion: motionDisplay,
             target: target,
-            ring: context.drag?.held == true ? nil : settledFocusRing()
+            ring: context.drag?.held == true ? nil : focusRing()
         )
     }
 
@@ -465,6 +486,7 @@ extension Desktop {
         existingWindows = visible.existing
 
         renderer.observe(scan.windows, visible: visible)
+        renderer.enhancedApplications = scan.enhancedApplications
         groups = floating.tiledGroups(
             scan.groups, visible: visible, rules: visible.applicationRules(request.settings.applications),
             toggle: request.reason == .toggleFloating ? scan.focus.window() : nil,
@@ -516,31 +538,6 @@ private extension Desktop {
         return FocusTarget(id: id, pid: pid)
     }
 
-    enum LayoutMode {
-        case scan(moving: CGWindowID?, resize: Strip.Resize?, revealFocus: Bool, switched: Bool)
-        case preset(CGWindowID)
-
-        var moving: CGWindowID? {
-            if case let .scan(moving, _, _, _) = self { moving } else { nil }
-        }
-
-        var resize: Strip.Resize? {
-            if case let .scan(_, resize, _, _) = self { resize } else { nil }
-        }
-
-        var preset: CGWindowID? {
-            if case let .preset(id) = self { id } else { nil }
-        }
-
-        var revealFocus: Bool {
-            if case let .scan(_, _, revealFocus, _) = self { revealFocus } else { false }
-        }
-
-        var switched: Bool {
-            if case let .scan(_, _, _, switched) = self { switched } else { false }
-        }
-    }
-
     func layout(
         _ display: CGDirectDisplayID,
         settings: Settings,
@@ -565,7 +562,7 @@ private extension Desktop {
             visible,
             focused: focused, revealFocus: mode.revealFocus,
             viewport: Int(area.width), settings: settings, drag: target, resize: mode.resize,
-            constrainedWidth: { renderer.placements[$0]?.constrainedWidth(for: $1) },
+            constrainedWidth: { renderer.placements[$0]?.constrainedWidth(for: $1, height: area.height) },
             initialWidth: { initialWidth(of: $0, in: area) },
             retainMissing: existingWindows.contains
         )
@@ -643,13 +640,14 @@ private extension Desktop {
     func render(
         _ display: CGDirectDisplayID,
         offset: Int,
-        animationFrame: Bool = false, applySizes: Bool = false
+        animationFrame: Bool = false, applySizes: Bool = false, verifyPosition: Bool = false
     ) {
         guard let screen = screens[display], let strip = strips[spaceKey(for: display)] else { return }
 
         renderer.render(
             strip, on: screen, offset: offset, transition: transitions[display],
-            shifts: shifts[display], excluding: heldWindow, animationFrame: animationFrame, applySizes: applySizes
+            shifts: shifts[display], excluding: heldWindow, animationFrame: animationFrame, applySizes: applySizes,
+            verifyPosition: verifyPosition
         )
     }
 }

@@ -25,22 +25,26 @@ struct FocusRing: Equatable, Sendable {
     /// Mission Control transforms the app window independently of our border panel.
     /// A completed AX move alone doesn't mean the final frame is on screen yet.
     @concurrent
-    func waitForPlacement(
+    func confirmedFrame(
         readFrame: @Sendable (CGWindowID) -> CGRect? = currentWindowFrame
-    ) async -> Bool {
-        var matched = false
+    ) async -> CGRect? {
+        var previous: CGRect?
         for _ in 0 ..< 12 {
-            guard !Task.isCancelled else { return false }
+            guard !Task.isCancelled else { return nil }
 
-            let matches = readFrame(id) == frame
+            let actual = readFrame(id)
 
-            if matches, matched { return true }
-            matched = matches
+            if let actual, actual == previous,
+               abs(actual.minX - frame.minX) <= 1, abs(actual.minY - frame.minY) <= 1
+            {
+                return actual
+            }
+            previous = actual
             do {
                 try await Task.sleep(for: .milliseconds(16))
-            } catch { return false }
+            } catch { return nil }
         }
-        return false
+        return previous
     }
 }
 
@@ -107,15 +111,15 @@ final class FocusPanel {
             confirmation?.cancel()
             pending = (ring, settings)
             confirmation = Task { [weak self] in
-                let ready = await ring.waitForPlacement()
+                let observed = await ring.confirmedFrame()
                 guard let self, !Task.isCancelled else { return }
 
                 pending = nil
                 confirmation = nil
-                guard ready else { return }
-
                 needsConfirmation = false
-                apply(ring, settings: settings)
+                guard let observed else { return }
+
+                apply(FocusRing(id: ring.id, frame: observed, windowRadius: ring.windowRadius), settings: settings)
             }
             return
         }
@@ -124,8 +128,6 @@ final class FocusPanel {
         let rect = ring.panelFrame(screenTop: top, width: settings.width)
         let window = panel ?? makePanel(rect)
         panel = window
-
-        if let previous = current?.id, previous != ring.id { window.orderOut(nil) }
 
         if window.frame != rect {
             if window.frame.size == rect.size {
@@ -154,7 +156,8 @@ final class FocusPanel {
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer?.add(fade, forKey: "opacity")
         }
-        window.order(.below, relativeTo: Int(ring.id))
+
+        if current?.id != ring.id || current == ring { window.order(.below, relativeTo: Int(ring.id)) }
         current = ring
     }
 

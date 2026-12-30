@@ -57,7 +57,7 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
     #expect(placement.frame.width == 1100)
 }
 
-@Test func `focus border follows the actual maximum width through scrolling and retries`() {
+@Test func `focus border follows the actual maximum width through scrolling without periodic probes`() {
     let wide = CGRect(x: 50, y: 10, width: 1200, height: 700)
     let capped = CGRect(x: 50, y: 10, width: 900, height: 700)
     var placement = WindowPlacement(frame: capped)
@@ -76,10 +76,10 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
         #expect(placement.frame == capped.offsetBy(dx: -150, dy: 0))
         placement.observe(placement.frame)
     }
-    #expect(reads == 3)
+    #expect(reads == 2)
 }
 
-@Test func `clamped sizes back off and retry after a delay or a layout change`() {
+@Test func `clamped sizes stay stable until a layout change`() {
     var placement = WindowPlacement(frame: initial)
     var sizes: [CGSize] = []
     let clamped = CGRect(origin: target.origin, size: initial.size)
@@ -101,7 +101,7 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
     #expect(sizes == [target.size, target.size])
     #expect(placement.frame == clamped)
     scan(target, now: 12)
-    #expect(sizes.count == 3)
+    #expect(sizes.count == 2)
     let larger = target.insetBy(dx: -50, dy: 0)
     scan(larger, now: 13)
     #expect(sizes.last == larger.size)
@@ -306,7 +306,7 @@ private func performMoves(_ moves: [FrameMove]) async throws -> [CGWindowID: Fra
     return Dictionary(uniqueKeysWithValues: results.map { ($0.id, $0) })
 }
 
-private extension FrameScheduler {
+extension FrameScheduler {
     mutating func waitForResults() async throws -> [FrameMove.Result] {
         let deadline = ContinuousClock.now + .seconds(2)
         while ContinuousClock.now < deadline {
@@ -359,7 +359,7 @@ private extension FrameScheduler {
     #expect(!scheduler.busy)
 }
 
-@Test func `two different requests confirm a width bound until the next probe`() {
+@Test func `two different requests confirm a width bound until an actual resize disproves it`() {
     for widths in [[1000, 1200, 1600], [600, 400, 200]] {
         var placement = WindowPlacement(frame: initial)
         var requests: [Int] = []
@@ -383,11 +383,15 @@ private extension FrameScheduler {
         request(widths[2], at: 2)
         #expect(requests == [widths[0], widths[0], widths[1], widths[1]])
         request(widths[2], at: 12)
-        #expect(requests.last == widths[2])
+        #expect(requests.count == 4)
+        var relaxed = initial
+        relaxed.size.width = CGFloat(widths[2])
+        placement.observe(relaxed)
+        #expect(placement.constrainedWidth(for: widths[2]) == nil)
     }
 }
 
-@Test func `terminal rounding stays local to a single preset and invalidates on geometry changes`() {
+@Test func `terminal rounding stays local to a single preset and invalidates on viewport changes`() {
     var placement = WindowPlacement(frame: initial)
     var rounded = initial
     rounded.size.width = 805
@@ -397,8 +401,7 @@ private extension FrameScheduler {
     }
     #expect(placement.constrainedWidth(for: 805) == 800)
     #expect(placement.constrainedWidth(for: 1000) == nil)
-    placement.observe(initial.insetBy(dx: 0, dy: 20))
-    #expect(placement.constrainedWidth(for: 805) == nil)
+    #expect(placement.constrainedWidth(for: 805, height: initial.height - 40) == nil)
 }
 
 @Test func `a desktop change cancels queued moves and the rest of an active batch`() async throws {
@@ -446,27 +449,36 @@ private extension FrameScheduler {
     var renderer = WindowRenderer()
     let missed = FrameMove.Result(id: 1, pid: 40, placement: .init(frame: initial), error: .cannotComplete)
     renderer.apply([missed], now: 0)
+    let early = renderer.recovery.takeFrameRetry(now: 0.008)
+    #expect(!early)
+    #expect(renderer.recovery.hasFrameRetry)
     #expect(!renderer.recovery.canMove(40, now: 0.008))
     #expect(renderer.recovery.canMove(41, now: 0.008))
     #expect(renderer.recovery.canMove(40, now: 0.020))
+    let due = renderer.recovery.takeFrameRetry(now: 0.020)
+    #expect(due)
+    #expect(!renderer.recovery.hasFrameRetry)
+    let duplicate = renderer.recovery.takeFrameRetry(now: 0.025)
+    #expect(!duplicate)
     renderer.apply([.init(id: 1, pid: 40, placement: .init(frame: target), error: .success)], now: 0.03)
     #expect(renderer.placements[1]?.frame == target)
     renderer.apply([missed], now: 0.06)
     #expect(renderer.recovery.canMove(40, now: 0.08))
     renderer.apply([missed], now: 0.10)
     #expect(renderer.recovery.isWaiting(40))
+    #expect(!renderer.recovery.hasFrameRetry)
+    let deferred = renderer.recovery.takeFrameRetry(now: 0.15)
+    #expect(!deferred)
 }
 
-@Test func `focus timeouts preserve the previous window but confirmed loss clears it`() throws {
-    var sample = FocusSample.unavailable
-    #expect(throws: AXTimeout.self) {
-        try sample.read { () throws(AXTimeout) in throw AXTimeout() }
-    }
+@Test func `focus timeouts preserve the previous window but confirmed loss clears it`() {
+    var sample = FocusSample.observed(7)
+    sample.read { () throws(AXTimeout) in throw AXTimeout() }
     #expect(sample.window() == nil)
     #expect(sample.window(fallback: 42) == 42)
-    try sample.read { nil }
+    sample.read { nil }
     #expect(sample.window(fallback: 42) == nil)
-    try sample.read { 7 }
+    sample.read { 7 }
     #expect(sample.window(fallback: 42) == 7)
 }
 
@@ -558,4 +570,15 @@ private extension FrameScheduler {
     #expect(!detected(layer: 0))
     #expect(!detected(visible: false))
     #expect(!detected(frame: bounds.insetBy(dx: 6, dy: 6)))
+}
+
+@Test func `rounded height preserves learned width while moving across a viewport`() {
+    let actual = CGRect(x: 0, y: 0, width: 900, height: 699)
+    var placement = WindowPlacement(frame: actual)
+    for step in 0 ... 2 {
+        let target = CGRect(x: step, y: 0, width: 1200, height: 700)
+        _ = placement.move(to: target, now: Double(step), setSize: { _ in .success }, setPosition: { _ in .success })
+        placement.observe(actual.offsetBy(dx: CGFloat(step), dy: 0))
+    }
+    #expect(placement.constrainedWidth(for: 1200) == 900)
 }
