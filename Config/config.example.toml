@@ -1,7 +1,7 @@
 # Time between desktop checks, in milliseconds
 poll_interval_ms = 500
 
-# Split the available width after padding and the gap.
+# Use "50%" for two windows side by side or "33%" for three. Window Row leaves room for gaps.
 # For a fixed width, use an integer in points, e.g. column_width = 700.
 [layout]
 column_width = "50%"

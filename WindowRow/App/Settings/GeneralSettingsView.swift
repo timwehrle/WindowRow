@@ -12,28 +12,12 @@ struct GeneralSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Startup & Polling") {
+            Section("Startup") {
                 Toggle("Launch at login", isOn: $launchAtLogin)
-
-                StepperRow(
-                    title: "Poll interval",
-                    valueText: "\(draft.interval) ms",
-                    value: $draft.interval,
-                    range: 50 ... 60000,
-                    step: 50
-                )
             }
 
-            Section("Scrolling") {
-                Picker("Scroll modifier", selection: $draft.scrollModifier) {
-                    ForEach(ScrollModifier.allCases) { modifier in
-                        Text(modifier.title).tag(modifier)
-                    }
-                }
-            }
-
-            Section("Configuration File") {
-                LabeledContent("Path") {
+            Section("Advanced") {
+                LabeledContent("Configuration file") {
                     Text(displayPath)
                         .font(.callout.monospaced())
                         .foregroundStyle(.secondary)
@@ -75,7 +59,7 @@ struct GeneralSettingsView: View {
             Button("Reset to Defaults", role: .destructive, action: onResetDefaults)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This resets layout, focus ring, scroll modifier, and all custom shortcuts.")
+            Text("This resets layout, appearance, scrolling, application rules, shortcuts, and advanced configuration.")
         }
     }
 

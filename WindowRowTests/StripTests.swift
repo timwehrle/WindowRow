@@ -13,7 +13,7 @@ private extension Strip {
 
 @Test func `focus scrolls without reordering and closed windows leave no gap`() {
     var strip = Strip()
-    let settings = Settings(columnWidth: 700)
+    let settings = Settings(columnWidth: .fixed(700))
     let initial = strip.arrange([1, 2, 3], focused: 1, viewport: 1440, settings: settings)
     #expect(initial.positions == [1: 0, 2: 712, 3: 1424])
     let scrolled = strip.arrange([3, 1, 2], focused: 3, viewport: 1440, settings: settings)
@@ -156,7 +156,7 @@ private extension Strip {
 
 @Test func `left edge adjusts only the previous column on a scrolled strip`() {
     var strip = Strip()
-    let settings = Settings(columnWidth: 500)
+    let settings = Settings(columnWidth: .fixed(500))
     let ids: [UInt32] = [1, 2, 3, 4]
     strip.arrange(ids, focused: 3, viewport: 1012, settings: settings)
     strip.arrange(
@@ -208,7 +208,7 @@ private extension Strip {
 
 @Test func `scrolling keeps partial focus then selects the most visible column without snapping`() {
     var strip = Strip()
-    let settings = Settings(columnWidth: 700)
+    let settings = Settings(columnWidth: .fixed(700))
     strip.arrange([1, 2, 3], focused: 1, viewport: 900, settings: settings)
     strip.pan(by: 699)
     #expect(strip.settleFocus(current: 1, viewport: 900) { _ in true } == nil)
@@ -227,7 +227,7 @@ private extension Strip {
 
 @Test func `temporarily absent windows keep slots and widths without leaving gaps`() {
     var strip = Strip()
-    let settings = Settings(columnWidth: 400)
+    let settings = Settings(columnWidth: .fixed(400))
     strip.arrange(
         [1, 2, 3], focused: 1, viewport: 900, settings: settings,
         resize: Strip.Resize(id: 2, edge: .right, width: 450)
@@ -333,7 +333,7 @@ private extension Strip {
 
 @Test func `manual width is bounded on smaller screens and restored on return`() {
     var strip = Strip()
-    let settings = Settings(columnWidth: 400)
+    let settings = Settings(columnWidth: .fixed(400))
     strip.arrange(
         [1],
         focused: 1,

@@ -14,26 +14,7 @@ struct Strip {
     private var defaultWidth = 0
     private var widths: [CGWindowID: Int] = [:]
 
-    private enum Width {
-        case fixed(Int)
-        case preset(Int)
-
-        func points(viewport: Int, gap: Int) -> Int {
-            switch self {
-            case let .fixed(points): return min(viewport, points)
-            case let .preset(percent):
-                // Include one trailing gap so complementary fractions tile exactly.
-                let span = viewport + gap
-                let points = switch percent {
-                case 33: span / 3
-                case 66: span - span / 3
-                default: span * percent / 100
-                }
-                return max(64, points - gap)
-            }
-        }
-    }
-
+    private typealias Width = Settings.ColumnWidth
     private var preferences: [CGWindowID: Width] = [:]
     private var previousWidths: [CGWindowID: Width] = [:]
     private var viewport = 0
@@ -111,7 +92,7 @@ struct Strip {
     func requestedWidth(of id: CGWindowID) -> Int {
         if autoFill, id == singleWindow { return viewport }
 
-        return preferences[id]?.points(viewport: viewport, gap: gap) ?? defaultWidth
+        return min(viewport, preferences[id]?.points(viewport: viewport, gap: gap) ?? defaultWidth)
     }
 
     mutating func cycleWidth(of id: CGWindowID, increasing: Bool, settings: Settings) {
@@ -276,7 +257,8 @@ struct Strip {
             autoFill = sole != nil
         }
 
-        let column = settings.columnWidth ?? max(64, (viewport - settings.gap) / 2)
+        let column = settings.columnWidth.points(viewport: viewport, gap: settings.gap)
+        // Preserve the configured step on narrow displays while clamping each window.
         let step = column + settings.gap
         let changed = step != defaultStep || self.viewport != viewport || gap != settings.gap
         let anchor = changed ? offsets.indices.min { abs(offsets[$0] - scroll) < abs(offsets[$1] - scroll) } : nil

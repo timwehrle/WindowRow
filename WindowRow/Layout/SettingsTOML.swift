@@ -23,7 +23,10 @@ extension Settings {
     }
 
     func serialized() -> String {
-        let widthValue = columnWidth.map(String.init) ?? "\"50%\""
+        let widthValue = switch columnWidth {
+        case let .fixed(points): String(points)
+        case let .preset(percent): "\"\(percent)%\""
+        }
         let shortcutLines = ShortcutAction.allCases
             .map { action in
                 "\(action.rawValue) = \"\(shortcuts[action]?.configString ?? "")\""
@@ -147,8 +150,20 @@ extension Settings {
         return enabled
     }
 
+    private static func parseColumnWidth(_ value: String, error: InvalidSetting) throws -> ColumnWidth {
+        if let width = unquote(value[...]), width.last == "%",
+           let percent = Int(width.dropLast()), (1 ... 100).contains(percent)
+        {
+            return .preset(percent)
+        }
+        guard let points = Int(value), (64 ... 65536).contains(points) else { throw error }
+
+        return .fixed(points)
+    }
+
     private mutating func set(_ key: String, value: String, error: InvalidSetting) throws {
-        if key == "layout.column_width", Self.unquote(value[...]) == "50%" {
+        if key == "layout.column_width" {
+            columnWidth = try Self.parseColumnWidth(value, error: error)
             return
         }
 
@@ -196,7 +211,6 @@ extension Settings {
         case "poll_interval_ms" where (50 ... 60000).contains(number): interval = number
         case "layout.padding" where (0 ... 128).contains(number): padding = number
         case "layout.gap" where (0 ... 1024).contains(number): gap = number
-        case "layout.column_width" where (64 ... 65536).contains(number): columnWidth = number
         default: throw error
         }
     }

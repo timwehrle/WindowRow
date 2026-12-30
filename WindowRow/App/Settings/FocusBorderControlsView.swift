@@ -32,14 +32,6 @@ struct FocusBorderControlsView: View {
             range: 0 ... 1,
             step: 0.05
         )
-
-        StepperRow(
-            title: "Fade duration",
-            valueText: "\(focus.duration) ms",
-            value: $focus.duration,
-            range: 0 ... 2000,
-            step: 20
-        )
     }
 
     private func useAccentColor() {

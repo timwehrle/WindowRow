@@ -10,7 +10,7 @@ import Testing
     custom.interval = 250
     custom.padding = 8
     custom.gap = 16
-    custom.columnWidth = 720
+    custom.columnWidth = .fixed(720)
     custom.fillSingleWindow = true
     custom.freeScrolling = true
     custom.scrollModifier = .command
@@ -65,6 +65,10 @@ import Testing
         "layout.fill_single_window = 1",
         "[layout]\npadding = 129",
         "layout.column_width = 63",
+        "layout.column_width = '0%'",
+        "layout.column_width = '101%'",
+        "layout.column_width = '50.5%'",
+        "layout.column_width = '70'",
         "layout.gpa = 10",
         "[layout]\ngap = 1\ngap = 2",
         "[layout]\nfree_scrolling = 1",
@@ -202,4 +206,24 @@ import Testing
     await persistence.waitForIdle()
 
     #expect(written.withLock { $0 } == [10, 30])
+}
+
+@Test func `percentage defaults survive editing presets and advanced settings`() throws {
+    var settings = try Settings.parse("""
+    poll_interval_ms = 250
+    [layout]
+    column_width = "42%"
+    [focus]
+    duration = 0
+    radius = 14
+    """)
+    #expect(settings.columnWidth == .preset(42))
+    #expect(settings.changesLayout(from: Settings()))
+    settings.preferredWidths = [25, 50]
+    settings.applications["org.example.Editor"] = .tile
+    let restored = try Settings.parse(settings.serialized())
+    #expect(restored == settings)
+    #expect(restored.focus.duration == 0)
+    #expect(restored.focus.radius == 14)
+    #expect(restored.interval == 250)
 }

@@ -153,7 +153,7 @@ private let target = CGRect(x: 50, y: 10, width: 500, height: 700)
 @Test func `native resize leaves neighbors alone until release and follows the released edge`() throws {
     var drag = Drag(id: 7, initial: initial, started: 0, didDrag: true)
     var strip = Strip()
-    let settings = Settings(columnWidth: 800)
+    let settings = Settings(columnWidth: .fixed(800))
     let ids: [CGWindowID] = [7, 8, 9]
     strip.arrange(ids, focused: 7, viewport: 1612, settings: settings)
 

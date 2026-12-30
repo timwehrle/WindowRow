@@ -159,7 +159,7 @@ import Testing
         viewport: CGRect(x: 0, y: 0, width: 1600, height: 600)
     )
     var strip = Strip()
-    let settings = Settings(columnWidth: 400)
+    let settings = Settings(columnWidth: .fixed(400))
     strip.arrange([1, 2, 3], focused: 2, viewport: 1600, settings: settings)
     strip.cycleWidth(of: 2, increasing: true, settings: settings)
     strip.arrange([1, 2, 3], focused: 2, viewport: 1600, settings: settings)

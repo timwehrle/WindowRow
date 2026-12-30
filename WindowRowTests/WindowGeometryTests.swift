@@ -181,3 +181,14 @@ import Testing
     #expect(writes == [target])
     #expect(placement.frame.origin == target)
 }
+
+@Test func `default percentage columns share gaps and follow the viewport`() {
+    var strip = Strip()
+    let settings = Settings(columnWidth: .preset(33))
+    strip.arrange([1, 2, 3], focused: 1, viewport: 1188, settings: settings)
+    #expect(strip.width(of: 1) == 388)
+    #expect(strip.leftEdge(at: 2, scrollOffset: strip.scroll) == 800)
+    strip.arrange([1, 2, 3], focused: 1, viewport: 1488, settings: settings)
+    #expect(strip.width(of: 3) == 488)
+    #expect(strip.leftEdge(at: 2, scrollOffset: strip.scroll) == 1000)
+}

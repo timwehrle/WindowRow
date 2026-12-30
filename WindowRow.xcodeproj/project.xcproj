@@ -51,6 +51,7 @@
             "App/Settings/FocusRingPreview.swift",
             "App/Settings/FocusSettingsView.swift",
             "App/Settings/GeneralSettingsView.swift",
+            "App/Settings/LayoutPreview.swift",
             "App/Settings/LayoutSettingsView.swift",
             "App/Settings/LicenseSettingsView.swift",
             "App/Settings/PreferredWidthsField.swift",

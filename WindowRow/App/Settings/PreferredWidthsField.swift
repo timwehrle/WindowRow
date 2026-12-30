@@ -25,7 +25,10 @@ struct PreferredWidthsField: View {
                 }
             }
 
-            HStack(spacing: 6) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 72), spacing: 6, alignment: .leading)],
+                alignment: .leading, spacing: 6
+            ) {
                 ForEach(widths, id: \.self) { percent in
                     HStack(spacing: 4) {
                         Text("\(percent)%")

@@ -3,12 +3,24 @@ import SwiftUI
 struct LayoutSettingsView: View {
     @Binding var draft: Settings
 
-    @State private var useFixedWidth = false
-    @State private var fixedWidth = 700
-
     var body: some View {
         Form {
-            columns
+            Section("Columns") {
+                LayoutPreview(settings: draft)
+                Picker("Default width", selection: $draft.columnWidth) {
+                    if case let .fixed(points) = draft.columnWidth {
+                        Text("\(points) pt (from config)").tag(Settings.ColumnWidth.fixed(points))
+                    }
+                    ForEach(percentages, id: \.self) { percent in
+                        Text("\(percent)%").tag(Settings.ColumnWidth.preset(percent))
+                    }
+                }
+                Toggle(isOn: $draft.fillSingleWindow) {
+                    Text("Expand single window")
+                    Text("Fill the available space when only one tiled window is open.")
+                }
+                PreferredWidthsField(widths: $draft.preferredWidths)
+            }
 
             Section("Spacing") {
                 StepperRow(
@@ -18,7 +30,6 @@ struct LayoutSettingsView: View {
                     range: 0 ... 1024,
                     step: 2
                 )
-
                 StepperRow(
                     title: "Screen padding",
                     valueText: "\(draft.padding) pt",
@@ -29,84 +40,37 @@ struct LayoutSettingsView: View {
             }
 
             Section {
-                Toggle("Free scrolling", isOn: $draft.freeScrolling)
+                Picker("Scroll modifier", selection: $draft.scrollModifier) {
+                    ForEach(ScrollModifier.allCases) { modifier in
+                        Text(modifier.title).tag(modifier)
+                    }
+                }
+
+                if draft.scrollModifier != .none {
+                    Toggle("Free scrolling", isOn: $draft.freeScrolling)
+                }
             } header: {
-                Text("Scrolling Behavior")
+                Text("Scrolling")
             } footer: {
-                Text(scrollFooter)
+                if draft.scrollModifier != .none {
+                    Text(scrollFooter)
+                }
             }
         }
         .formStyle(.grouped)
-        .onAppear(perform: syncFromDraft)
-        .onChange(of: draft.columnWidth) {
-            syncFromDraft()
-        }
-        .onChange(of: useFixedWidth) {
-            draft.columnWidth = useFixedWidth ? clampedFixedWidth : nil
-        }
-        .onChange(of: fixedWidth) {
-            if useFixedWidth {
-                draft.columnWidth = clampedFixedWidth
-            }
-        }
     }
 
-    private var columns: some View {
-        Section("Columns") {
-            Picker("Default width", selection: $useFixedWidth) {
-                Text("Half screen (50%)").tag(false)
-                Text("Fixed").tag(true)
-            }
+    private var percentages: [Int] {
+        var choices = Set(draft.preferredWidths + [25, 33, 50, 66, 75, 100])
 
-            if useFixedWidth {
-                LabeledContent("Fixed width") {
-                    HStack(spacing: 8) {
-                        TextField("Width", value: $fixedWidth, format: .number)
-                            .labelsHidden()
-                            .textFieldStyle(.roundedBorder)
-                            .multilineTextAlignment(.trailing)
-                            .monospacedDigit()
-                            .frame(width: 68)
-                        Text("pt")
-                            .foregroundStyle(.secondary)
-                        Stepper("Fixed width", value: $fixedWidth, in: 64 ... 65536, step: 20)
-                            .labelsHidden()
-                    }
-                }
-            }
-
-            Toggle(isOn: $draft.fillSingleWindow) {
-                Text("Expand single window")
-                Text("Automatically fill the available space when only one tiled window is open.")
-            }
-
-            PreferredWidthsField(widths: $draft.preferredWidths)
-        }
-    }
-
-    private var clampedFixedWidth: Int {
-        min(65536, max(64, fixedWidth))
+        if case let .preset(percent) = draft.columnWidth { choices.insert(percent) }
+        return choices.sorted()
     }
 
     private var scrollFooter: String {
-        if draft.scrollModifier == .none {
-            return "Scroll modifier is disabled in General settings."
-        }
         let modifier = draft.scrollModifier.shortName
         return draft.freeScrolling
             ? "Hold \(modifier) and scroll to pan freely across windows."
             : "Hold \(modifier) and scroll to focus one window at a time."
-    }
-
-    private func syncFromDraft() {
-        let isFixed = draft.columnWidth != nil
-
-        if useFixedWidth != isFixed {
-            useFixedWidth = isFixed
-        }
-
-        if let width = draft.columnWidth, fixedWidth != width {
-            fixedWidth = width
-        }
     }
 }

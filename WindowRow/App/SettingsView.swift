@@ -45,16 +45,16 @@ struct SettingsView: View {
                 .tag(SettingsTab.layout)
 
             FocusSettingsView(focus: $draft.focus)
-                .tabItem { Label("Focus Ring", systemImage: "viewfinder") }
+                .tabItem { Label("Appearance", systemImage: "paintpalette") }
                 .tag(SettingsTab.focus)
-
-            ApplicationsSettingsView(rules: $draft.applications)
-                .tabItem { Label("Applications", systemImage: "square.grid.2x2") }
-                .tag(SettingsTab.applications)
 
             ShortcutsSettingsView(shortcuts: $draft.shortcuts, input: manager.input)
                 .tabItem { Label("Shortcuts", systemImage: "keyboard") }
                 .tag(SettingsTab.shortcuts)
+
+            ApplicationsSettingsView(rules: $draft.applications)
+                .tabItem { Label("Applications", systemImage: "square.grid.2x2") }
+                .tag(SettingsTab.applications)
 
             if license.showsLicenseUI {
                 LicenseSettingsView(license: license)
@@ -81,10 +81,10 @@ struct SettingsView: View {
 
     private var tabHeight: CGFloat {
         switch selectedTab {
-        case .applications: 440
-        case .focus: 470
-        case .general: 390
-        case .layout: 530
+        case .applications: 490
+        case .focus: 390
+        case .general: 270
+        case .layout: 640
         case .license: 390
         case .shortcuts: 540
         }

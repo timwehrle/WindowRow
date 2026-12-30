@@ -82,6 +82,26 @@ struct Settings: Equatable, Sendable {
         }
     }
 
+    enum ColumnWidth: Hashable, Sendable {
+        case fixed(Int)
+        case preset(Int)
+
+        func points(viewport: Int, gap: Int) -> Int {
+            switch self {
+            case let .fixed(points): return points
+            case let .preset(percent):
+                // Include one trailing gap so complementary fractions tile exactly.
+                let span = viewport + gap
+                let points = switch percent {
+                case 33: span / 3
+                case 66: span - span / 3
+                default: span * percent / 100
+                }
+                return max(64, points - gap)
+            }
+        }
+    }
+
     enum ApplicationRule: String, Sendable {
         case float
         case tile
@@ -93,7 +113,7 @@ struct Settings: Equatable, Sendable {
     var interval = 500
     var padding = 12
     var gap = 12
-    var columnWidth: Int?
+    var columnWidth = ColumnWidth.preset(50)
     var preferredWidths = [33, 50, 66, 100]
     var fillSingleWindow = false
     var freeScrolling = false
