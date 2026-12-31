@@ -408,3 +408,42 @@ import Testing
     reverse.advance(to: 0.12, frameStart: 0.08, animated: true)
     #expect((current + 1 ..< target).contains(target + reverse.offset(for: 2)))
 }
+
+@Test func `long focus jumps get more settling time without delaying adjacent windows`() {
+    var adjacent = Slide(at: 0)
+    var distant = adjacent
+    adjacent.aim(at: 800, now: 0, animated: true)
+    distant.aim(at: 2400, now: 0, animated: true)
+    adjacent.advance(to: 0.18)
+    distant.advance(to: 0.18)
+    #expect(adjacent.position == 800)
+    #expect((1800 ..< 2400).contains(distant.position))
+    distant.advance(to: 0.25)
+    #expect(distant.position == 2400)
+}
+
+@Test func `a wheel tick responds early and slows into the last quarter`() {
+    var slide = Slide(at: 0)
+    slide.scroll(to: 60, frameStart: 0, animated: true)
+    slide.advance(to: 0.025)
+    let early = slide.position
+    slide.advance(to: 0.075)
+    #expect(60 - slide.position < early / 2)
+    slide.advance(to: 0.1)
+    #expect(slide.position == 60)
+}
+
+@Test func `free scrolling takes over a focus slide at the drawn position`() {
+    var strip = Strip()
+    strip.arrange([1, 2, 3], focused: 3, viewport: 1012, settings: Settings())
+    #expect(strip.scroll == 512)
+
+    strip.pan(by: -60, from: 220, direct: false)
+    #expect(strip.scroll == 160)
+    strip.pan(by: -60, from: 200, direct: false)
+    #expect(strip.scroll == 100)
+
+    // Fingers take over from an unfinished wheel tick without consuming its remainder.
+    strip.pan(by: 8, from: 180, direct: true)
+    #expect(strip.scroll == 188)
+}

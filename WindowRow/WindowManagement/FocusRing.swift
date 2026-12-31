@@ -95,6 +95,7 @@ final class FocusPanel {
         confirmation?.cancel()
         confirmation = nil
         pending = nil
+        panel?.contentView?.layer?.removeAnimation(forKey: "opacity")
         panel?.orderOut(nil)
         current = nil
     }
@@ -149,9 +150,12 @@ final class FocusPanel {
         layer?.opacity = workspace.accessibilityDisplayShouldIncreaseContrast ? 1 : Float(settings.opacity)
         CATransaction.commit()
 
-        if current?.id != ring.id, settings.duration > 0, !workspace.accessibilityDisplayShouldReduceMotion {
+        if settings.duration == 0 || workspace.accessibilityDisplayShouldReduceMotion {
+            layer?.removeAnimation(forKey: "opacity")
+        } else if current?.id != ring.id {
             let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0
+            // Keep a visible cue when focus changes faster than the fade can finish.
+            fade.fromValue = current == nil ? 0 : (layer?.opacity ?? 1) * 0.35
             fade.duration = Double(settings.duration) / 1000
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer?.add(fade, forKey: "opacity")

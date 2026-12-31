@@ -51,9 +51,11 @@ struct Strip {
         return order[indices[offset]]
     }
 
-    mutating func pan(by delta: Int) {
+    mutating func pan(by delta: Int, from position: Int? = nil, direct: Bool = false) {
+        // Only successive wheel ticks accumulate against a pending destination.
+        let origin = direct || !manualScroll ? position ?? scroll : scroll
         manualScroll = true
-        scroll = min(end, max(0, scroll + delta))
+        scroll = min(end, max(0, origin + delta))
     }
 
     /// Change focus only after the current column has left the viewport.

@@ -20,8 +20,11 @@ struct Slide {
     var moving: Bool { position != destination }
 
     static func duration(for distance: Int) -> TimeInterval {
-        let span = min(1.0, Double(abs(distance)) / 400.0)
-        return 0.095 + 0.085 * span
+        let points = Double(abs(distance))
+        // Keep ordinary steps quick, but give cross-strip jumps up to 60 ms more.
+        let step = min(1, points / 400)
+        let extra = min(1, max(0, points - 1000) / 1400)
+        return 0.095 + 0.085 * step + 0.060 * extra
     }
 
     mutating func aim(at target: Int, now: TimeInterval, animated: Bool, duration: TimeInterval? = nil) {
@@ -51,15 +54,12 @@ struct Slide {
         lastFrame = paced ? time : nil
         guard moving else { return }
 
-        // Give focus and resize more time to settle. Wheel input keeps its
-        // symmetric timing with evenly spaced control points.
-        let startX = paced ? 0.25 : 1.0 / 3
-        let endX = paced ? 0.55 : 2.0 / 3
-        // The initial slope is y / x. Bound it to prevent overshooting on retarget.
+        // A wheel tick follows the same ease as focus, on a shorter clock.
+        // Bound the initial slope to prevent overshooting on retarget.
         let slope = speed * duration / Double(destination - origin)
         curve = .bezier(
-            startControlPoint: UnitPoint(x: startX, y: min(1, max(0, slope * startX))),
-            endControlPoint: UnitPoint(x: endX, y: 1)
+            startControlPoint: UnitPoint(x: 0.25, y: min(1, max(0, slope * 0.25))),
+            endControlPoint: UnitPoint(x: 0.55, y: 1)
         )
     }
 

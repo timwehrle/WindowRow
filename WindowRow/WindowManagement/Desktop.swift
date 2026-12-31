@@ -278,10 +278,11 @@ actor Desktop {
             }
 
             if delta != 0 {
-                strips[key]?.pan(by: delta)
+                let isDirect = direct.contains(display)
+                strips[key]?.pan(by: delta, from: previous, direct: isDirect)
 
                 if let target = strips[key]?.scroll {
-                    slide.scroll(to: target, frameStart: frameStart, animated: animated && !direct.contains(display))
+                    slide.scroll(to: target, frameStart: frameStart, animated: animated && !isDirect)
                 }
             }
             let wasMoving = slide.moving
