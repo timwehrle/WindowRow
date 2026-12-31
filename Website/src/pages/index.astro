@@ -8,6 +8,12 @@ import { ChevronRight } from '@lucide/astro';
 import appIcon from '../assets/window-row-light.png';
 import '../styles/home.css';
 
+const version = import.meta.env.RELEASE_VERSIONS?.split(',')[0];
+
+const download =
+	version &&
+	`https://github.com/timwehrle/WindowRow/releases/download/v${version}/WindowRow-${version}.dmg`;
+
 const title = 'Window Row - A scrolling window manager for Mac';
 
 const description =
@@ -144,10 +150,10 @@ const shortcuts = [
 					When you reach the edge of your screen, the row keeps going.
 				</p>
 				<a
-					href="/docs/"
+					href={download || '/docs/'}
 					class="mx-auto mt-7 mb-[clamp(42px,4vw,60px)] flex w-fit items-center gap-1.5 rounded-full bg-[#076bdc] px-6 py-3 text-[17px] font-semibold text-white no-underline shadow-sm hover:bg-[#005fc8] hover:text-white active:scale-98"
 				>
-					Read the guide{' '}
+					{download ? 'Download for Mac' : 'Read the guide'}{' '}
 					<ChevronRight
 						size={18}
 						stroke-width={2.5}
@@ -263,10 +269,20 @@ const shortcuts = [
 					/>
 					<h2>Window Row for Mac</h2>
 					<p class="mb-3.5">
-						The first public release is in development.
+						{download
+							? 'Try Window Row free for 14 days.'
+							: 'The first public release is in development.'}
 						<br />
 						Window Row requires macOS 15 or later and Accessibility access.
 					</p>
+					{download && (
+						<p class="mb-3.5">
+							<a href={download}>Download Window Row {version}</a> ·{' '}
+							<a href="https://buy.polar.sh/polar_cl_oi13RfLmq4ZS4h2Ca38sQuhUV6x97GIksk4SI4VrFcq">
+								Buy a license
+							</a>
+						</p>
+					)}
 					<a href="https://github.com/timwehrle/WindowRow#build-from-source">
 						Build from source on GitHub
 					</a>

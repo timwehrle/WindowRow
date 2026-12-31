@@ -1,0 +1,31 @@
+---
+import type { MarkdownInstance } from 'astro';
+
+const notes = import.meta.glob<MarkdownInstance<Record<string, never>>>(
+	'../releases/*.md',
+	{ eager: true }
+);
+
+const versions = (import.meta.env.RELEASE_VERSIONS || '')
+	.split(',')
+	.filter(Boolean);
+---
+
+{versions.length === 0 && (
+	<p>Window Row's first public release is in development.</p>
+)}
+{versions.map((version: string) => {
+	const { Content } = notes[`../releases/${version}.md`];
+
+	return (
+		<section>
+			<h2 id={`v${version}`}>Window Row {version}</h2>
+			<Content />
+			<a
+				href={`https://github.com/timwehrle/WindowRow/releases/tag/v${version}`}
+			>
+				View on GitHub
+			</a>
+		</section>
+	);
+})}

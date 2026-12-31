@@ -1,0 +1,7 @@
+// Public metadata embedded in official builds. Keep sandbox overrides separate.
+SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Release] = $(inherited) WINDOWROW_DISTRIBUTION
+POLAR_ORGANIZATION_ID[config=Release] = e7096d38-9438-4a2b-a98c-cbb6597cfaa6
+POLAR_LICENSE_BENEFIT_ID[config=Release] = e1d2d0a3-4958-44f1-b671-51affc303746
+// Escape the double slash so Xcode doesn't treat it as a comment.
+POLAR_CHECKOUT_URL[config=Release] = https:/$()/buy.polar.sh/polar_cl_oi13RfLmq4ZS4h2Ca38sQuhUV6x97GIksk4SI4VrFcq
+POLAR_CUSTOMER_PORTAL_URL[config=Release] = https:/$()/polar.sh/tim-wehrle/portal

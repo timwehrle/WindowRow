@@ -39,3 +39,24 @@ release:
 # Create a local Release archive for export in Xcode.
 archive:
     {{ xcode }} -configuration Release archive -archivePath .build/WindowRow.xcarchive
+
+# Archive the official app with production licensing and Sparkle updates.
+distribution:
+    {{ xcode }} -configuration Release -xcconfig Config/Distribution.xcconfig archive -archivePath .build/WindowRow-Distribution.xcarchive
+
+# Test Sparkle and the appcast publisher using a disposable signing key.
+test-release: build
+    Scripts/release/test.sh "$PWD/DerivedData/Build/Products/Debug/WindowRow.app"
+
+
+# Build the installer locally without submitting or publishing anything.
+dmg-preview: distribution
+    Scripts/release/dmg.sh .build/WindowRow-Distribution.xcarchive/Products/Applications/WindowRow.app .build/WindowRow-preview.dmg
+
+# Run the full signing and notarization check on GitHub without publishing.
+release-check version="0.1.0":
+    gh workflow run release.yml --ref main -f version={{quote(version)}} -f publish=false
+
+# Publish the tested main branch. Beta versions go to GitHub only.
+publish version:
+    gh workflow run release.yml --ref main -f version={{quote(version)}} -f publish=true

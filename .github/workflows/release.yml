@@ -1,0 +1,142 @@
+name: Release Window Row
+run-name: ${{ inputs.publish && 'Publish' || 'Check' }} Window Row ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version (X.Y.Z or X.Y.Z-beta.N)
+        required: true
+        type: string
+      publish:
+        description: Publish to GitHub and update distribution channels for stable versions
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: windowrow-release
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version }}
+    outputs:
+      checksum: ${{ steps.checksum.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check release version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh release list --limit 100 --json tagName,isLatest | python3 Scripts/release/version.py "$VERSION"
+
+      - name: Require release notes
+        run: test -s "Website/src/releases/$VERSION.md"
+
+      - name: Run tests
+        run: |
+          xcodebuild build test -configuration Debug -scheme WindowRow -destination 'platform=macOS' -derivedDataPath DerivedData \
+            -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
+
+      - name: Test release notes and publisher
+        run: Scripts/release/test.sh "$PWD/DerivedData/Build/Products/Debug/WindowRow.app"
+
+      - name: Sign and export
+        env:
+          DEVELOPER_ID_CERT_BASE64: ${{ secrets.DEVELOPER_ID_CERT_BASE64 }}
+          DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: Scripts/release/archive.sh
+
+      - name: Notarize app and build signed installer
+        env:
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: Scripts/release/notarize.sh
+
+      - name: Remove temporary signing credentials
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP"
+          rm -f windowrow.p12 windowrow.p8
+          if test -f windowrow.keychain-db; then security delete-keychain "$PWD/windowrow.keychain-db"; fi
+          if test -s windowrow-keychains; then xargs security list-keychains -d user -s < windowrow-keychains; fi
+
+      - name: Sign and validate Sparkle update
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: Scripts/release/appcast.sh
+
+      - id: checksum
+        run: echo "sha256=$(awk 'NR == 1 {print $1}' .build/dist/SHA256SUMS)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.publish
+        with:
+          name: distribution
+          path: .build/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: package
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: distribution
+      - name: Publish release at the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          mv "updates/WindowRow-$VERSION.zip" .
+          sha256sum --check SHA256SUMS
+          args=()
+          if [[ "$VERSION" == *-beta.* ]]; then args+=(--prerelease); fi
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Window Row $VERSION" \
+            --notes-file "updates/WindowRow-$VERSION.md" "${args[@]}" \
+            "WindowRow-$VERSION.dmg" "WindowRow-$VERSION.zip" SHA256SUMS updates/appcast.xml
+
+  website:
+    needs: publish
+    if: "!contains(inputs.version, '-beta.')"
+    uses: ./.github/workflows/deploy-website.yml
+    with:
+      release: ${{ inputs.version }}
+
+  homebrew:
+    needs: [package, publish]
+    if: "!contains(inputs.version, '-beta.')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: timwehrle/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - name: Update stable cask
+        env:
+          VERSION: ${{ inputs.version }}
+          SHA256: ${{ needs.package.outputs.checksum }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view --json tagName -q .tagName)" = "v$VERSION"
+          Scripts/release/tap.sh

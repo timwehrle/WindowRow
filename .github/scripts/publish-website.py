@@ -3,18 +3,61 @@
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 ROOT = Path("/var/www/windowrow.com")
+APPCAST = Path("/var/www/windowrow.com-updates/appcast.xml")
 LIMIT = 64 * 1024 * 1024
 
 
+def publish_appcast(data):
+    # The forced command never accepts a path or a caller-selected download host.
+    namespace = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+    item, = ET.fromstring(data).findall("channel/item")
+    version = item.findtext(namespace + "shortVersionString", "")
+    build = int(item.findtext(namespace + "version"))
+    enclosure = item.find("enclosure")
+    base = "https://github.com/timwehrle/WindowRow/releases/download"
+    if (
+        not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+        or enclosure.get("url") != f"{base}/v{version}/WindowRow-{version}.zip"
+        or not enclosure.get(namespace + "edSignature")
+    ):
+        raise SystemExit("Invalid stable update")
+
+    if APPCAST.exists():
+        previous = APPCAST.read_bytes()
+        if previous == data:
+            return
+        current = ET.fromstring(previous).findtext("channel/item/" + namespace + "version")
+        if build <= int(current):
+            raise SystemExit("Refusing to replace a newer or equal build")
+
+    with tempfile.NamedTemporaryFile(dir=APPCAST.parent, delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            output.write(data)
+            output.flush()
+            temporary.chmod(0o644)
+            temporary.replace(APPCAST)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def publish():
-    if os.environ.get("SSH_ORIGINAL_COMMAND") != "publish":
-        raise SystemExit("Only website publishing is allowed")
+    command = os.environ.get("SSH_ORIGINAL_COMMAND")
+    if command == "publish-appcast":
+        data = sys.stdin.buffer.read(1024 * 1024 + 1)
+        if len(data) > 1024 * 1024:
+            raise SystemExit("Appcast too large")
+        return publish_appcast(data)
+    if command != "publish":
+        raise SystemExit("Unknown publishing command")
 
     data = sys.stdin.buffer.read(LIMIT + 1)
     if len(data) > LIMIT:
