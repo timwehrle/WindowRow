@@ -102,6 +102,12 @@ struct Settings: Equatable, Sendable {
         }
     }
 
+    enum FocusCentering: String, Sendable {
+        case never
+        case onOverflow = "on-overflow"
+        case always
+    }
+
     enum ApplicationRule: String, Codable, Sendable {
         case float
         case tile
@@ -118,6 +124,7 @@ struct Settings: Equatable, Sendable {
     var columnWidth = ColumnWidth.preset(50)
     var preferredWidths = [33, 50, 66, 100]
     var fillSingleWindow = false
+    var focusCentering = FocusCentering.never
     var freeScrolling = false
     var scrollModifier = ScrollModifier.option
 
@@ -128,6 +135,7 @@ struct Settings: Equatable, Sendable {
             || columnWidth != previous.columnWidth
             || preferredWidths != previous.preferredWidths
             || fillSingleWindow != previous.fillSingleWindow
+            || focusCentering != previous.focusCentering
             || freeScrolling != previous.freeScrolling
     }
 

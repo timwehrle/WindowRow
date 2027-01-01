@@ -9,7 +9,15 @@ Open the Window Row menu in the menu bar and choose **Settings…**. Changes app
 
 ## General
 
-Both window management options are on by default.
+**Center focused window** controls how the row moves when you switch windows.
+
+- **Never** (default) scrolls just enough to reveal the focused window.
+- **On overflow** centers the new window when it and the previous window cannot fit together.
+- **Always** centers the focused window, even at either end of the row.
+
+Free scrolling keeps the row where you leave it until you switch windows. You can also assign a [shortcut](/docs/shortcuts/) to center a window in any mode.
+
+Both recovery options are on by default.
 
 - **Remember layout across restarts** keeps the order, widths, and floating choices for windows that stay open when you restart or update Window Row. Each display and Space has its own row. Closing and reopening another app creates new windows. Turning this option off removes the saved layout.
 - **Restore window positions on quit** returns tiled windows to their original sizes and positions. If you turn it off, Window Row still brings windows with unreachable title bars back on screen.
@@ -66,7 +74,9 @@ In **General**, click **Open Config…** under **Advanced**. This opens `~/.conf
 
 Set `remember_layout` or `restore_on_quit` to `false` above the first section to turn off either option.
 
-Under `[layout]`, choose a default width.
+Under `[layout]`, set `center_focused_window` to `"never"`, `"on-overflow"`, or `"always"`.
+
+Choose a default width in the same section.
 
 - Use `column_width = "50%"` for half the available space. You can use any whole percentage from 1 to 100.
 - Use `column_width = 700` for a fixed width of 700 points. Choosing a percentage in Settings replaces this value.

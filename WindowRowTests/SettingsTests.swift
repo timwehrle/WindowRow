@@ -14,6 +14,7 @@ import Testing
     custom.gap = 16
     custom.columnWidth = .fixed(720)
     custom.fillSingleWindow = true
+    custom.focusCentering = .onOverflow
     custom.freeScrolling = true
     custom.scrollModifier = .command
     custom.preferredWidths = [25, 50, 100]
@@ -67,6 +68,7 @@ import Testing
         "poll_interval_ms = 0",
         "layout.gap = -1",
         "layout.fill_single_window = 1",
+        "layout.center_focused_window = 'sometimes'",
         "[layout]\npadding = 129",
         "layout.column_width = 63",
         "layout.column_width = '0%'",

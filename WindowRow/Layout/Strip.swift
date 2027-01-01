@@ -7,7 +7,9 @@ struct Strip {
     // A window can still belong to this Space while missing from the visible list.
     // Keep its slot without reserving screen space or making it a navigation target.
     private var slots: [CGWindowID] = []
-    private var manualScroll = false
+    private enum ScrollMode { case reveal, center, manual }
+    private var scrollMode = ScrollMode.reveal
+    private var focusCentering = Settings.FocusCentering.never
     private var singleWindow: CGWindowID?
     private var autoFill = false
     private var defaultStep = 0
@@ -53,15 +55,15 @@ struct Strip {
 
     mutating func pan(by delta: Int, from position: Int? = nil, direct: Bool = false) {
         // Only successive wheel ticks accumulate against a pending destination.
-        let origin = direct || !manualScroll ? position ?? scroll : scroll
-        manualScroll = true
-        scroll = min(end, max(0, origin + delta))
+        let origin = direct || scrollMode != .manual ? position ?? scroll : scroll
+        scrollMode = .manual
+        scroll = clampedPan(origin + delta)
     }
 
     /// Change focus only after the current column has left the viewport.
     /// Keep the user's scroll offset when macOS confirms the new focus.
     mutating func settleFocus(current: CGWindowID, viewport: Int, available: (CGWindowID) -> Bool) -> CGWindowID? {
-        guard manualScroll, current == focus, let index = order.firstIndex(of: current) else { return nil }
+        guard scrollMode == .manual, current == focus, let index = order.firstIndex(of: current) else { return nil }
 
         func overlap(_ index: Int) -> Int {
             let left = offsets[index] - scroll
@@ -110,7 +112,7 @@ struct Strip {
         autoFill = false
         preferences[id] = next
         widths[id] = requestedWidth(of: id)
-        manualScroll = false
+        scrollMode = .reveal
     }
 
     func leftEdge(at index: Int, scrollOffset: Int) -> Int {
@@ -152,29 +154,29 @@ struct Strip {
                 constrainedWidth: constrainedWidth
             )
         }
-        let previousFocus = focus
-
-        if let drag, reorderDragged(drag, live: live, gap: settings.gap) {
-            focus = drag.id
+        let nextFocus: CGWindowID? = if let drag, reorderDragged(drag, live: live, gap: settings.gap) {
+            drag.id
         } else if let focused, live.contains(focused) {
-            focus = focused
-        } else if focus.map(live.contains) != true {
-            focus = order.first
+            focused
+        } else {
+            focus.flatMap { live.contains($0) ? $0 : nil } ?? order.first
         }
 
         updateOffsets(gap: settings.gap)
 
         if let anchor, offsets.indices.contains(anchor) { scroll = offsets[anchor] }
-        // Selecting a preview can reaffirm the same partially scrolled window.
-        // Ordinary polls must leave a manual pan alone.
-        if focus != previousFocus || (revealFocus && focused != nil && focus == focused) || drag != nil || end == 0 {
-            manualScroll = false
+
+        if focusCentering != settings.focusCentering {
+            focusCentering = settings.focusCentering
+            scrollMode = .reveal
         }
 
-        scroll = min(end, scroll)
-
-        if !manualScroll, let focus {
-            select(focus, from: scroll)
+        // A preview can reaffirm a partially scrolled window. Ordinary polls
+        // must preserve a manual pan, including focus changes made by settleFocus.
+        if let nextFocus, nextFocus != focus || drag != nil || (revealFocus && focused == nextFocus) {
+            select(nextFocus, from: scroll)
+        } else {
+            updateScroll()
         }
         return self
     }
@@ -224,18 +226,6 @@ struct Strip {
             slots[index] = order[visibleIndex]
             visibleIndex += 1
         }
-    }
-
-    /// Retarget from the last drawn offset, even if a previous focus slide
-    /// was heading further down the strip. Column geometry stays unchanged.
-    mutating func select(_ id: CGWindowID, from position: Int) {
-        guard let index = order.firstIndex(of: id) else { return }
-
-        focus = id
-        manualScroll = false
-        let left = offsets[index]
-        let room = viewport - width(of: id)
-        scroll = min(end, left, max(0, position, left - room))
     }
 
     func neighbor(for resize: Resize) -> CGWindowID? {
@@ -372,9 +362,7 @@ extension Strip {
         guard changed else { return false }
 
         updateOffsets(gap: gap)
-        scroll = min(end, scroll)
-
-        if !manualScroll, let focus { select(focus, from: scroll) }
+        updateScroll()
         return true
     }
 
@@ -411,16 +399,70 @@ extension Strip {
             preferences[id] = .preset(100)
         }
         widths[id] = requestedWidth(of: id)
-        manualScroll = false
+        scrollMode = .reveal
+    }
+}
+
+extension Strip {
+    /// Retarget from the last drawn position when a shortcut interrupts a slide.
+    mutating func select(_ id: CGWindowID, from position: Int) {
+        guard let index = order.firstIndex(of: id) else { return }
+
+        if id != focus || scrollMode == .manual {
+            scrollMode = .reveal
+
+            if focusCentering == .onOverflow, let focus, let previous = order.firstIndex(of: focus) {
+                // A jump can span other columns, so include them and all gaps.
+                let last = max(previous, index)
+                let span = offsets[last] + width(of: order[last]) - offsets[min(previous, index)]
+
+                if span > viewport { scrollMode = .center }
+            }
+        }
+        focus = id
+        scroll = position
+        updateScroll()
     }
 
     mutating func center(_ id: CGWindowID) {
-        guard let index = order.firstIndex(of: id) else { return }
+        guard order.contains(id) else { return }
 
         focus = id
-        manualScroll = true
-        let target = offsets[index] - (viewport - width(of: id)) / 2
-        scroll = min(end, max(0, target))
+        scrollMode = .center
+        updateScroll()
+    }
+
+    private mutating func updateScroll() {
+        guard let focus, let index = order.firstIndex(of: focus) else {
+            focus = nil
+            scroll = 0
+            scrollMode = .reveal
+            return
+        }
+
+        if scrollMode == .manual {
+            scroll = clampedPan(scroll)
+
+            if order.count == 1 || (end == 0 && focusCentering == .never) {
+                scrollMode = .reveal
+            }
+        } else if scrollMode == .center || focusCentering == .always {
+            scroll = centeredOffset(at: index)
+        } else {
+            let left = offsets[index]
+            let room = viewport - width(of: focus)
+            scroll = min(end, left, max(0, scroll, left - room))
+        }
+    }
+
+    private func centeredOffset(at index: Int) -> Int {
+        offsets[index] - max(0, viewport - width(of: order[index])) / 2
+    }
+
+    private func clampedPan(_ position: Int) -> Int {
+        guard focusCentering != .never, order.count > 1 else { return min(end, max(0, position)) }
+
+        return min(centeredOffset(at: order.count - 1), max(centeredOffset(at: 0), position))
     }
 }
 

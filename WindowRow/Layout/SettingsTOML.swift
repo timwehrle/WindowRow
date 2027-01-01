@@ -43,6 +43,7 @@ extension Settings {
         [layout]
         column_width = \(widthValue)
         fill_single_window = \(fillSingleWindow)
+        center_focused_window = "\(focusCentering.rawValue)"
         preferred_widths = \(preferredWidths)
         gap = \(gap)
         padding = \(padding)
@@ -171,37 +172,32 @@ extension Settings {
         case "restore_on_quit":
             restoreOnQuit = try Self.parseBool(value, error: error)
             return
-        default: break
-        }
-
-        if key == "layout.column_width" {
+        case "layout.column_width":
             columnWidth = try Self.parseColumnWidth(value, error: error)
             return
-        }
-
-        if key == "layout.preferred_widths" {
+        case "layout.preferred_widths":
             guard value.first == "[", value.last == "]",
                   let widths = Self.parseWidths(String(value.dropFirst().dropLast())) else { throw error }
 
             preferredWidths = widths
             return
-        }
-
-        if key == "layout.fill_single_window" {
+        case "layout.fill_single_window":
             fillSingleWindow = try Self.parseBool(value, error: error)
             return
-        }
+        case "layout.center_focused_window":
+            guard let name = Self.unquote(value[...]), let mode = FocusCentering(rawValue: name) else { throw error }
 
-        if key == "layout.free_scrolling" {
+            focusCentering = mode
+            return
+        case "layout.free_scrolling":
             freeScrolling = try Self.parseBool(value, error: error)
             return
-        }
-
-        if key == "layout.scroll_modifier" {
+        case "layout.scroll_modifier":
             guard let name = Self.unquote(value[...]), let parsed = ScrollModifier(rawValue: name) else { throw error }
 
             scrollModifier = parsed
             return
+        default: break
         }
 
         if key.hasPrefix("focus.") {

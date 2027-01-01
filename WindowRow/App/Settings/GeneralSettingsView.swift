@@ -17,6 +17,13 @@ struct GeneralSettingsView: View {
             }
 
             Section("Window Management") {
+                Picker("Center focused window", selection: $draft.focusCentering) {
+                    Text("Never").tag(Settings.FocusCentering.never)
+                    Text("On overflow").tag(Settings.FocusCentering.onOverflow)
+                    Text("Always").tag(Settings.FocusCentering.always)
+                }
+                .help("On overflow centers the new window when it and the previous window cannot fit together.")
+
                 Toggle("Remember layout across restarts", isOn: $draft.rememberLayout)
                 Toggle("Restore window positions on quit", isOn: $draft.restoreOnQuit)
             }

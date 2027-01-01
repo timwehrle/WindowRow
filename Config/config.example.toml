@@ -7,6 +7,8 @@ poll_interval_ms = 500
 column_width = "50%"
 # Temporarily fill the padded screen when only one tiled window is visible.
 fill_single_window = false
+# Center on focus changes: "never", "on-overflow", or "always".
+center_focused_window = "never"
 # Option-period and Option-comma cycle the focused window through these percentages.
 # 33 and 66 use exact thirds. 100 fills the padded screen.
 preferred_widths = [33, 50, 66, 100]
