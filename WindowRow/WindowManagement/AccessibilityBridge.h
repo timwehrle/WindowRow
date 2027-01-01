@@ -144,3 +144,40 @@ static inline void setWindowExposeFade(CGWindowID windowID) {
 
 // Swift imports this constant as mutable global state.
 static inline CFStringRef _Nonnull accessibilityPromptKey(void) CF_RETURNS_NOT_RETAINED { return kAXTrustedCheckOptionPrompt; }
+
+// Experimental cross-app focus. SkyLight's private event record layout can
+// change independently of symbol availability. Always verify via AX afterward.
+static inline bool focusSingleWindow(pid_t pid, CGWindowID windowID) {
+    static CGError (*activate)(ProcessSerialNumber *, uint32_t, uint32_t);
+    static CGError (*post)(ProcessSerialNumber *, uint8_t *);
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        activate = dlsym(RTLD_DEFAULT, "_SLPSSetFrontProcessWithOptions");
+        post = dlsym(RTLD_DEFAULT, "SLPSPostEventRecordTo");
+    });
+    if (!activate || !post || !windowID) return false;
+
+    ProcessSerialNumber process = {0};
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    OSStatus status = GetProcessForPID(pid, &process);
+#pragma clang diagnostic pop
+    const uint32_t userGenerated = 0x200;
+    if (status != noErr || activate(&process, windowID, userGenerated) != kCGErrorSuccess) return false;
+
+    // Key-window event pair. Use off-screen coordinates so these records
+    // don't target content in the receiving window.
+    uint8_t record[248] = {0};
+    record[4] = sizeof record;
+    record[58] = 0x10;
+    memcpy(record + 60, &windowID, sizeof windowID);
+    const double coordinate = -1000000.0;
+    for (size_t offset = 16; offset < 48; offset += sizeof coordinate) {
+        memcpy(record + offset, &coordinate, sizeof coordinate);
+    }
+    record[8] = 1;
+    CGError down = post(&process, record);
+    record[8] = 2;
+    CGError up = post(&process, record);
+    return down == kCGErrorSuccess && up == kCGErrorSuccess;
+}

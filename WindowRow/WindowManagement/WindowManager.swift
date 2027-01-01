@@ -22,6 +22,9 @@ final class WindowManager {
 
     enum Transition { case none, space, missionControl }
 
+    @ObservationIgnored var settlement: Task<Void, Never>?
+    @ObservationIgnored var creationRetries: [pid_t: Task<Void, Never>] = [:]
+    @ObservationIgnored var desktopChangeSettle: Task<Void, Never>?
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private var missionControlWatchdog: Task<Void, Never>?
     @ObservationIgnored private var focusLookup: Task<Void, Never>?
@@ -44,7 +47,7 @@ final class WindowManager {
         }
     )
     @ObservationIgnored private var navigation: Task<Void, Never>?
-    @ObservationIgnored private var transition = Transition.none { didSet { syncRouting() } }
+    @ObservationIgnored private(set) var transition = Transition.none { didSet { syncRouting() } }
     @ObservationIgnored private let missionControl = MissionControlObserver()
     @ObservationIgnored private let focus = WindowFocus()
     @ObservationIgnored let observer = FocusObserver()
@@ -71,7 +74,7 @@ final class WindowManager {
 
     @ObservationIgnored private let trusted: () -> Bool
     @ObservationIgnored var authorizeStart: () -> Bool = { true }
-    @ObservationIgnored private let refresh: ((Double) -> Void)?
+    @ObservationIgnored let refresh: ((Double) -> Void)?
     @ObservationIgnored private let frontmostPID: () -> pid_t?
     @ObservationIgnored private let missionControlActive: @Sendable ([CGDirectDisplayID: DisplayArea]) -> Bool?
     @ObservationIgnored private let missionControlCheckInterval: Duration
@@ -461,7 +464,7 @@ extension WindowManager {
 
     func windowsChanged() { refreshIfIdle(reason: .windowsChanged) }
 
-    private func refreshIfIdle(reason: ScanReason = .windowsChanged) {
+    func refreshIfIdle(reason: ScanReason = .windowsChanged) {
         guard state == .running, transition != .missionControl else { return }
         guard !frameLoop.isRunning, navigation == nil, activation == nil else {
             deferScan(reason)
@@ -497,22 +500,14 @@ extension WindowManager {
         if state == .running, transition != .missionControl { beginTransition(.space) }
     }
 
-    func desktopChanged() {
-        guard state == .running else { return }
-
-        DisplaySpaces.invalidateIdentifiers()
-        areas.removeAll()
-
-        if transition != .missionControl { beginTransition(.space) }
-    }
-
-    private func beginTransition(_ next: Transition) {
+    func beginTransition(_ next: Transition, immediate: Bool = true) {
         focusPanel.beginTransition()
+        cancelDiscoveryTasks()
         cancelWork()
         dragMonitor.clear()
         transition = next
 
-        if next == .space { update(reason: .spaceChanged) }
+        if next == .space, immediate { update(reason: .spaceChanged) }
     }
 
     private func startMissionControlWatchdog() {
@@ -606,7 +601,8 @@ extension WindowManager {
 
     func apply(_ snapshot: Desktop.Snapshot, settled: CGDirectDisplayID?) {
         focusRequests.didScan()
-
+        scheduleSettlement(snapshot.settleAt)
+        syncObservers(for: snapshot)
         focusPanel.apply(snapshot.ring, settings: settings.focus)
 
         if let display = snapshot.motion { frameLoop.start(on: display, reconcile: false) }
@@ -659,6 +655,7 @@ extension WindowManager {
         focusPanel.clear()
         polling?.cancel()
         polling = nil
+        cancelDiscoveryTasks()
         transition = .none
         deferredActions.removeAll()
         cancelWork()

@@ -78,9 +78,25 @@ struct WindowRenderer {
         scheduler.submit(placements: placements, enhancedApplications: enhancedApplications, wake: wake)
     }
 
-    mutating func observe(_ windows: [CGWindowID: AXUIElement], visible: WindowInventory) {
+    var nextSettlement: TimeInterval? {
+        windows.keys.compactMap { placements[$0]?.settlingUntil }.min()
+    }
+
+    mutating func observe(
+        _ windows: [CGWindowID: AXUIElement], visible: WindowInventory, newlyCreated: Set<CGWindowID> = []
+    ) {
+        let now = CACurrentMediaTime()
         self.windows = windows
-        placements = placements.filter { visible.owners[$0.key] == owners[$0.key] && visible.bounds[$0.key] != nil }
+        // Retain placements for off-Space windows while they still exist so
+        // Space switches don't wipe learned width limits or corner radii.
+        placements = placements.filter { id, _ in
+            guard visible.existing.contains(id) || visible.bounds[id] != nil else { return false }
+
+            if let currentOwner = visible.owners[id], let previousOwner = owners[id], currentOwner != previousOwner {
+                return false
+            }
+            return true
+        }
         owners = visible.owners
         for id in windows.keys {
             guard let frame = visible.bounds[id] else { continue }
@@ -88,7 +104,8 @@ struct WindowRenderer {
             if let expected = placements[id]?.frame, expected.size != frame.size {
                 log.debug("Window \(id) size differs from last layout: \(frame.width) × \(frame.height)")
             }
-            placements[id, default: WindowPlacement(frame: frame)].observe(frame)
+            let start = newlyCreated.contains(id) ? now : nil
+            placements[id, default: WindowPlacement(frame: frame, settlingFrom: start)].observe(frame, now: now)
         }
     }
 
@@ -139,7 +156,7 @@ struct WindowRenderer {
             if latest == placement.frame, frame.origin == latest.origin,
                resolvedSize == latest.size { continue }
 
-            let verify = verifyPosition && frame.intersects(screen.viewport)
+            let verify = (verifyPosition || !animationFrame) && !isParked
             let handle = UncheckedAXElement(raw: window)
             let final = transition?.id != id || transition?.moving == false
             scheduler.enqueue(FrameMove(id: id, pid: pid, frame: frame) { current, target in
@@ -167,6 +184,13 @@ struct WindowRenderer {
 
                 if resized, error == .success, let size = window.currentSize() {
                     current.readBackSize(size, final: final)
+                }
+
+                // Resizing can move the origin, even after a successful pre-move.
+                if verifyPosition || resized, !isParked, error == .success {
+                    return current.verifyOrigin(
+                        target.origin, setPosition: window.setPosition, readPosition: window.currentPosition
+                    )
                 }
                 return error
             })

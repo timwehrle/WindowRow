@@ -1,12 +1,15 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import os
 import QuartzCore
 
 enum ScanReason: Equatable, Sendable {
     case poll
     case inventoryChanged
     case focusChanged
+    case created(pid_t)
+    case recheck(pid_t)
     case windowsChanged
     case toggleFloating
     case spaceChanged
@@ -20,9 +23,11 @@ enum ScanReason: Equatable, Sendable {
         case .poll: -1
         case .inventoryChanged: 0
         case .focusChanged: 1
-        case .windowsChanged: 2
-        case .toggleFloating: 3
-        case .spaceChanged: 4
+        case .recheck: 1
+        case .created: 2
+        case .windowsChanged: 3
+        case .toggleFloating: 4
+        case .spaceChanged: 5
         }
     }
 
@@ -113,6 +118,42 @@ extension Desktop {
         let moving: CGWindowID?
         let resize: Strip.Resize?
         let idleSignature: IdleSignature
+
+        func expectedSignature(
+            groups: [CGDirectDisplayID: [CGWindowID]], targetFrame: (CGWindowID) -> CGRect?
+        ) -> IdleSignature {
+            var bounds = visible.bounds
+            for id in groups.values.joined() {
+                if let target = targetFrame(id) { bounds[id] = target }
+            }
+            return IdleSignature(
+                spaces: spaces, bounds: bounds, owners: visible.owners,
+                existing: visible.existing, screens: request.screens, frontmost: request.frontmost,
+                settings: request.settings, voiceOverEnabled: request.voiceOverEnabled
+            )
+        }
+
+        func snapshot(
+            scan: Scan, presentation: StripPresentation, motion: CGDirectDisplayID?,
+            target: FocusTarget?, ring: FocusRing?
+        ) -> Snapshot {
+            Snapshot(
+                observedPIDs: visible.processes,
+                observedWindows: observedWindows(from: scan),
+                existingWindows: visible.existing,
+                presentation: presentation,
+                fullscreenDisplays: spaces.fullscreenDisplays,
+                motion: motion,
+                target: target,
+                ring: ring
+            )
+        }
+
+        func observedWindows(from scan: Scan) -> [ObservedWindow] {
+            scan.windows.compactMap { id, element in
+                visible.owners[id].map { ObservedWindow(id: id, pid: $0, element: element) }
+            }
+        }
     }
 
     enum LayoutMode {
@@ -147,6 +188,10 @@ extension Desktop {
     }
 
     struct Snapshot {
+        var settleAt: TimeInterval?
+        var observedPIDs: [pid_t] = []
+        var observedWindows: [ObservedWindow] = []
+        var existingWindows: Set<CGWindowID> = []
         let presentation: StripPresentation
         let fullscreenDisplays: Set<CGDirectDisplayID>
         let motion: CGDirectDisplayID?
@@ -201,11 +246,19 @@ extension Desktop {
     }
 
     struct Scan {
+        var incremental = false
         var windows: [CGWindowID: AXUIElement] = [:]
         var groups: [CGDirectDisplayID: [CGWindowID]] = [:]
         var minimized: Set<CGWindowID> = []
         var enhancedApplications: Set<pid_t> = []
         var focus = FocusSample.unavailable
+
+        mutating func merge(_ result: Scan) {
+            windows.merge(result.windows) { first, _ in first }
+            groups.merge(result.groups, uniquingKeysWith: +)
+            minimized.formUnion(result.minimized)
+            enhancedApplications.formUnion(result.enhancedApplications)
+        }
 
         /// AX may recover without another notification or a change in window bounds.
         func needsRecheck(
@@ -234,13 +287,17 @@ extension Desktop {
         _ visible: WindowInventory,
         request: ScanRequest,
         spaces: DisplaySpaces,
-        now: TimeInterval
+        now: TimeInterval,
+        refreshPIDs: Set<pid_t>?
     ) async -> Scan {
         let screens = request.screens.filter { spaces.active[$0.key]?.isFullscreen != true }
         guard !screens.isEmpty else { return Scan() }
 
         let active = Set(screens.keys.flatMap { strips[spaces.key(for: $0)]?.order ?? [] })
-        let candidates = visible.processes.filter { renderer.recovery.canScan($0, now: now) }
+        let candidates = visible.processes.filter {
+            (refreshPIDs?.contains($0) ?? true) && renderer.recovery.canScan($0, now: now)
+        }
+        performance.emitEvent("AX discovery", "querying \(candidates.count) of \(visible.processes.count) apps")
         let context = ScanContext(
             visible: visible,
             request: request,
@@ -254,13 +311,20 @@ extension Desktop {
         guard !Task.isCancelled else { return Scan() }
 
         // Preserve WindowServer ordering regardless of completion order.
-        var scan = Scan()
+        var scan = Scan(incremental: refreshPIDs != nil)
+
+        if let refreshPIDs, let discovery, let frontmost = request.frontmost, !refreshPIDs.contains(frontmost) {
+            scan.focus = discovery.retainedFocus(frontmost: frontmost, visible: visible.owners)
+        }
+
         for pid in visible.processes {
+            if let refreshPIDs, !refreshPIDs.contains(pid), let discovery {
+                scan.merge(discovery.retained(for: pid))
+                continue
+            }
+
             if let result = results[pid]?.scan {
-                scan.windows.merge(result.windows) { first, _ in first }
-                scan.groups.merge(result.groups, uniquingKeysWith: +)
-                scan.minimized.formUnion(result.minimized)
-                scan.enhancedApplications.formUnion(result.enhancedApplications)
+                scan.merge(result)
 
                 if pid == request.frontmost { scan.focus = result.focus }
                 continue

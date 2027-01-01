@@ -224,10 +224,38 @@ struct FocusTarget: Sendable {
 
 /// Resolve a separate AX handle so activation never changes a frame writer's timeout.
 actor WindowFocus {
+    private let experimentalFocus = UserDefaults.standard.bool(forKey: "WindowRowExperimentalFocus")
     private var cachedPID: pid_t?
     private var cached: [CGWindowID: AXUIElement] = [:]
 
-    func activate(_ target: FocusTarget, frontmost: pid_t?) {
+    private func isFocused(_ target: FocusTarget, on app: AXUIElement) -> Bool {
+        (try? app.attribute(kAXFrontmostAttribute)) as? Bool == true
+            && (try? app.element(kAXFocusedWindowAttribute)?.windowID()) == target.id
+    }
+
+    private func activate(
+        _ window: AXUIElement, app: AXUIElement, target: FocusTarget, frontmost: pid_t?
+    ) async throws(AXTimeout) {
+        if experimentalFocus, target.pid != frontmost, focusSingleWindow(target.pid, target.id) {
+            for attempt in 0 ..< 3 {
+                guard !Task.isCancelled else { return }
+
+                if isFocused(target, on: app) {
+                    _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                    return
+                }
+
+                if attempt < 2 {
+                    try? await Task.sleep(for: .milliseconds(12))
+                }
+            }
+        }
+        guard !Task.isCancelled else { return }
+
+        try window.activate(app: app, bringForward: target.pid != frontmost)
+    }
+
+    func activate(_ target: FocusTarget, frontmost: pid_t?) async {
         guard !Task.isCancelled else { return }
 
         let app = AXUIElementCreateApplication(target.pid)
@@ -236,7 +264,7 @@ actor WindowFocus {
             if cachedPID == target.pid, let window = cached[target.id], try window.windowID() == target.id,
                !Task.isCancelled
             {
-                try window.activate(app: app, bringForward: target.pid != frontmost)
+                try await activate(window, app: app, target: target, frontmost: frontmost)
                 return
             }
             cachedPID = target.pid
@@ -250,7 +278,7 @@ actor WindowFocus {
                 cached[id] = window
 
                 if id == target.id, !Task.isCancelled {
-                    try window.activate(app: app, bringForward: target.pid != frontmost)
+                    try await activate(window, app: app, target: target, frontmost: frontmost)
                     return
                 }
             }

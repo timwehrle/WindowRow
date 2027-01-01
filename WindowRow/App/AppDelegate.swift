@@ -14,7 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @ObservationIgnored private var setupWindow: NSWindow?
     @ObservationIgnored private var trialExpiredWindow: NSWindow?
     @ObservationIgnored private var destructionCheck: Task<Void, Never>?
-    @ObservationIgnored private var creationSettleCheck: Task<Void, Never>?
     @ObservationIgnored private var geometryCheck: Task<Void, Never>?
     @ObservationIgnored private var accessCheck: Task<Void, Never>?
 
@@ -69,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowFocusChanged(_:)), name: .windowFocusChanged, object: nil)
         center.addObserver(self, selector: #selector(elementDestroyed), name: .elementDestroyed, object: nil)
-        center.addObserver(self, selector: #selector(windowCreated), name: .windowCreated, object: nil)
+        center.addObserver(self, selector: #selector(windowCreated(_:)), name: .windowCreated, object: nil)
         center.addObserver(self, selector: #selector(windowsChanged), name: .windowStructureChanged, object: nil)
         center.addObserver(self, selector: #selector(windowGeometryChanged), name: .windowGeometryChanged, object: nil)
         center.addObserver(
@@ -124,19 +123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    @objc private func windowCreated() {
-        manager.windowsChanged()
-
-        // Newly created windows may not be onscreen yet or may restore their
-        // own saved frame shortly after creation. Re-check once after settling.
-        creationSettleCheck?.cancel()
-        creationSettleCheck = Task { [weak self] in
-            do {
-                try await Task.sleep(for: .milliseconds(200))
-            } catch { return }
-            self?.creationSettleCheck = nil
-            self?.manager.checkInventory()
-        }
+    @objc private func windowCreated(_ notification: Notification) {
+        let pid = (notification.object as? NSNumber)?.int32Value
+        manager.windowCreated(pid: pid)
     }
 
     @objc private func windowGeometryChanged() {

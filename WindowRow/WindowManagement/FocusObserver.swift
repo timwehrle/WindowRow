@@ -9,24 +9,35 @@ extension Notification.Name {
     static let windowGeometryChanged = Notification.Name("WindowRow.windowGeometryChanged")
 }
 
-/// Maintains persistent AX observers for running regular applications so focus
-/// and window lifecycle changes arrive without polling or re-attachment races.
+/// Transfers an AX handle to FocusObserver solely for notification registration.
+struct ObservedWindow: @unchecked Sendable {
+    let id: CGWindowID
+    let pid: pid_t
+    let element: AXUIElement
+}
+
+/// Maintains persistent AX observers for running applications so focus and
+/// window lifecycle changes arrive without polling or re-attachment races.
 actor FocusObserver {
     private struct Entry {
         let observer: AXObserver
         var pending: [String]
         var attached = false
+        var windows: [CGWindowID: AXUIElement] = [:]
     }
 
-    private static let notifications: [String] = [
+    private static let appNotifications: [String] = [
         kAXFocusedWindowChangedNotification,
         kAXMainWindowChangedNotification,
-        kAXWindowCreatedNotification,
+        kAXWindowCreatedNotification
+    ]
+
+    private static let windowNotifications: [String] = [
         kAXUIElementDestroyedNotification,
-        kAXWindowMiniaturizedNotification,
-        kAXWindowDeminiaturizedNotification,
         kAXMovedNotification,
-        kAXResizedNotification
+        kAXResizedNotification,
+        kAXWindowMiniaturizedNotification,
+        kAXWindowDeminiaturizedNotification
     ]
 
     private static let retryDelaysMilliseconds = [100, 300, 1000]
@@ -54,6 +65,47 @@ actor FocusObserver {
         }
     }
 
+    /// Registers window-scoped notifications on discovered windows so apps that
+    /// don't bubble Moved/Resized/Destroyed to the app element are still tracked,
+    /// without receiving sub-UI destruction noise from the whole application.
+    func syncWindows(_ windows: [ObservedWindow], alive: Set<CGWindowID>) {
+        for item in windows {
+            observe(item.pid)
+            guard var entry = entries[item.pid], entry.windows[item.id] == nil else { continue }
+
+            var registeredAny = false
+            for notification in Self.windowNotifications {
+                switch AXObserverAddNotification(entry.observer, item.element, notification as CFString, nil) {
+                case .notificationAlreadyRegistered, .success:
+                    registeredAny = true
+                default:
+                    break
+                }
+            }
+
+            if registeredAny {
+                entry.windows[item.id] = item.element
+                entries[item.pid] = entry
+            }
+        }
+
+        for pid in entries.keys {
+            guard var entry = entries[pid] else { continue }
+
+            let closed = entry.windows.keys.filter { !alive.contains($0) }
+            guard !closed.isEmpty else { continue }
+
+            for id in closed {
+                if let element = entry.windows.removeValue(forKey: id) {
+                    for notification in Self.windowNotifications {
+                        AXObserverRemoveNotification(entry.observer, element, notification as CFString)
+                    }
+                }
+            }
+            entries[pid] = entry
+        }
+    }
+
     private func attach(_ pid: pid_t) -> Bool {
         var entry: Entry
 
@@ -76,11 +128,12 @@ actor FocusObserver {
                 default:
                     .windowStructureChanged
                 }
+
                 NotificationCenter.default.post(name: name, object: source == 0 ? nil : NSNumber(value: source))
             }, &created)
             guard result == .success, let created else { return false }
 
-            entry = Entry(observer: created, pending: Self.notifications)
+            entry = Entry(observer: created, pending: Self.appNotifications)
         }
 
         let app = AXUIElementCreateApplication(pid)

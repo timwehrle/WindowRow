@@ -155,7 +155,11 @@ struct FrameScheduler {
                     guard mailbox.withLock({ $0.generation == generation }) else { break }
 
                     var placement = start
-                    let interval = performance.beginInterval("AX write", id: performance.makeSignpostID(), "pid \(pid)")
+                    let interval = performance.beginInterval(
+                        "AX write",
+                        id: performance.makeSignpostID(),
+                        "pid \(pid) window \(move.id)"
+                    )
                     let error = move.write(&placement, move.frame)
                     performance.endInterval("AX write", interval)
                     results.append(FrameMove.Result(

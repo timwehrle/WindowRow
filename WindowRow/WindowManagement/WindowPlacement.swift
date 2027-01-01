@@ -1,9 +1,14 @@
 import ApplicationServices
 import Foundation
+import QuartzCore
 
 /// WindowServer observations replace our estimates on every desktop scan.
 struct WindowPlacement {
+    /// Optimistic geometry for the next write. Only a WindowServer sample
+    /// advances observedFrame, even when AX acknowledges a write immediately.
     private(set) var frame: CGRect
+    private(set) var observedFrame: CGRect
+    private(set) var settlingUntil: TimeInterval?
     var cornerRadius: Double?
     private var resize: ResizeAttempt?
     private var attemptedResize = false
@@ -22,8 +27,16 @@ struct WindowPlacement {
         let retryAfter: TimeInterval?
     }
 
-    init(frame: CGRect) {
+    init(frame: CGRect, settlingFrom start: TimeInterval? = nil) {
         self.frame = frame
+        observedFrame = frame
+        settlingUntil = start.map { $0 + 0.35 }
+    }
+
+    func initialWidth(in area: CGRect) -> Int? {
+        guard observedFrame.height >= area.height - 16 else { return nil }
+
+        return min(Int(area.width), Int(observedFrame.width.rounded()))
     }
 
     enum FloatingConstraint: Equatable, Sendable {
@@ -32,7 +45,7 @@ struct WindowPlacement {
     }
 
     func floatingConstraint(forHeight targetHeight: CGFloat? = nil) -> FloatingConstraint? {
-        guard let resize else { return nil }
+        guard settlingUntil == nil, let resize else { return nil }
 
         if let targetHeight, abs(resize.target.height - targetHeight) > 1 {
             return nil
@@ -66,7 +79,20 @@ struct WindowPlacement {
         return attemptedResize || (resize.retryAfter == nil && frame.height != resize.target.height)
     }
 
-    mutating func observe(_ actual: CGRect) {
+    mutating func observe(_ actual: CGRect, now: TimeInterval = CACurrentMediaTime()) {
+        observedFrame = actual
+
+        if let deadline = settlingUntil, now >= deadline {
+            // A failed resize during restoration must not count as evidence
+            // for floating or suppress the first managed resize for ten seconds.
+            settlingUntil = nil
+            resize = nil
+            attemptedResize = false
+        }
+        updateEstimate(actual)
+    }
+
+    private mutating func updateEstimate(_ actual: CGRect) {
         frame = actual
         defer { attemptedResize = false }
 
@@ -86,7 +112,7 @@ struct WindowPlacement {
 
         if actual.size == resize.target {
             self.resize = nil
-        } else if attemptedResize, resize.retryAfter != nil, actual.size == resize.observed,
+        } else if settlingUntil == nil, attemptedResize, resize.retryAfter != nil, actual.size == resize.observed,
                   actual.width != resize.target.width
         {
             remember(WidthObservation(requested: resize.target.width, accepted: actual.width))
@@ -140,9 +166,9 @@ struct WindowPlacement {
     mutating func readBackSize(_ size: CGSize, final: Bool) {
         guard attemptedResize, let resize, size.width > 0, size.height > 0 else { return }
 
-        observe(CGRect(origin: frame.origin, size: size))
+        updateEstimate(CGRect(origin: frame.origin, size: size))
 
-        guard final, size.width != resize.target.width else { return }
+        guard settlingUntil == nil, final, size.width != resize.target.width else { return }
 
         let mismatch = WidthObservation(requested: resize.target.width, accepted: size.width)
 
@@ -197,7 +223,15 @@ struct WindowPlacement {
         guard result == .success else { return result }
 
         frame.origin = point
-        guard verify, let actual = readPosition(),
+        guard verify else { return .success }
+
+        return verifyOrigin(point, setPosition: setPosition, readPosition: readPosition)
+    }
+
+    mutating func verifyOrigin(
+        _ point: CGPoint, setPosition: (CGPoint) -> AXError, readPosition: () -> CGPoint?
+    ) -> AXError {
+        guard !Task.isCancelled, let actual = readPosition(),
               abs(actual.x - point.x) >= 1 || abs(actual.y - point.y) >= 1 else { return .success }
 
         let correction = setPosition(point)

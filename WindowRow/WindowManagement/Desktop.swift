@@ -24,6 +24,7 @@ actor Desktop {
     private var transitions: [CGDirectDisplayID: ResizeTransition] = [:]
     private var shifts: [CGDirectDisplayID: ColumnShifts] = [:]
     private var focusedWindow: CGWindowID?
+    var discovery: WindowDiscovery?
     private var lastIdleSignature: IdleSignature?
 
     private var animatingDisplay: CGDirectDisplayID? {
@@ -365,8 +366,10 @@ extension Desktop {
             visible.bounds[drag.id].flatMap { drag.resize(to: $0) }
         }
 
+        let canReuse = previous == nil && drag == nil && !renderer.recovery.hasPending && !recheck.isPending(at: start)
         let scan = await scanWindows(
-            visible, request: request, spaces: currentSpaces, now: start
+            visible, request: request, spaces: currentSpaces, now: start,
+            refreshPIDs: canReuse ? discovery?.refreshPIDs(for: idleSignature, reason: request.reason) : nil
         )
         guard !Task.isCancelled else { return nil }
 
@@ -425,13 +428,14 @@ extension Desktop {
         // Focus and AX window lists can change without any WindowServer geometry change.
         request.reason.canSkipUnchanged && drag == nil && request.scrolled == nil && previous == nil
             && motionDisplay == nil && !renderer.recovery.hasPending && signature == lastIdleSignature
-            && !recheck.isPending(at: CACurrentMediaTime())
+            && renderer.nextSettlement == nil && !recheck.isPending(at: CACurrentMediaTime())
     }
 
     private func applyScan(_ scan: Scan, context: ScanApplyContext) -> Snapshot {
         let request = context.request
         let spacesChanged = spaces != context.spaces
         let switchedDisplays = commit(scan, visible: context.visible, spaces: context.spaces, request: request)
+        discovery = WindowDiscovery(signature: context.idleSignature, scan: scan)
         let tiledDrag = context.drag.map { isTiled($0.id) } == true
         let moving = tiledDrag ? context.moving : nil
         let resize = tiledDrag ? context.resize : nil
@@ -458,20 +462,19 @@ extension Desktop {
             frontmost: request.frontmost, visible: context.visible.owners, eligible: eligibleWindows
         )
         recheck.update(needsRecheck: needsRecheck, frontmost: request.frontmost, visible: context.visible.owners)
-        // A newly active Space can report its windows before AX exposes them.
-        // Confirm once more on the next poll even if the visible frames stay unchanged.
+        // Record expected post-write bounds so our own AXMoved/AXResized echoes
+        // don't trigger a redundant bounce-back scan once static writes finish.
         lastIdleSignature = !spacesChanged && !request.reason.isSwitching
-            && !verifyingResize && context.drag == nil
-            && motionDisplay == nil && !renderer.recovery.hasPending
-            ? context.idleSignature
+            && !verifyingResize && !scan.incremental && context.drag == nil
+            && animatingDisplay == nil && !renderer.recovery.hasPending
+            ? context.expectedSignature(groups: groups, targetFrame: renderer.targetFrame)
             : nil
-        return Snapshot(
-            presentation: presentation(on: activeDisplay),
-            fullscreenDisplays: spaces.fullscreenDisplays,
-            motion: motionDisplay,
-            target: target,
-            ring: context.drag?.held == true ? nil : focusRing()
+        var snapshot = context.snapshot(
+            scan: scan, presentation: presentation(on: activeDisplay),
+            motion: motionDisplay, target: target, ring: context.drag?.held == true ? nil : focusRing()
         )
+        snapshot.settleAt = renderer.nextSettlement
+        return snapshot
     }
 
     private func commit(
@@ -484,9 +487,10 @@ extension Desktop {
             strips = strips.filter { $0.key.space == 0 || recent.contains($0.key.space) }
         }
         spaces = currentSpaces
+        let newIDs = discovery?.newWindows(in: scan, owners: visible.owners, spaces: spaces) ?? []
         existingWindows = visible.existing
 
-        renderer.observe(scan.windows, visible: visible)
+        renderer.observe(scan.windows, visible: visible, newlyCreated: newIDs)
         renderer.enhancedApplications = scan.enhancedApplications
         groups = floating.tiledGroups(
             scan.groups, visible: visible, rules: visible.applicationRules(request.settings.applications),
@@ -509,7 +513,9 @@ extension Desktop {
                 && !switchedDisplays.contains($0.key)
         }
         shifts = shifts.filter { slides[$0.key] != nil }
-        eligibleWindows = eligibleWindows.filter { visible.owners[$0.key] == $0.value }
+        eligibleWindows = eligibleWindows.filter { id, pid in
+            visible.existing.contains(id) && (visible.owners[id] == nil || visible.owners[id] == pid)
+        }
         for id in scan.windows.keys {
             if let pid = visible.owners[id] {
                 eligibleWindows[id] = pid
@@ -564,7 +570,7 @@ private extension Desktop {
             focused: focused, revealFocus: mode.revealFocus,
             viewport: Int(area.width), settings: settings, drag: target, resize: mode.resize,
             constrainedWidth: { renderer.placements[$0]?.constrainedWidth(for: $1, height: area.height) },
-            initialWidth: { initialWidth(of: $0, in: area) },
+            initialWidth: { renderer.placements[$0]?.initialWidth(in: area) },
             retainMissing: existingWindows.contains
         )
         var slide = slides[display] ?? Slide(at: previousScroll ?? strip.scroll)
@@ -610,12 +616,6 @@ private extension Desktop {
             display, offset: slide.position,
             animationFrame: mode.preset != nil && (animated || renderer.busy), applySizes: mode.preset != nil
         )
-    }
-
-    func initialWidth(of id: CGWindowID, in area: CGRect) -> Int? {
-        guard let frame = renderer.placements[id]?.frame, frame.height >= area.height - 16 else { return nil }
-
-        return min(Int(area.width), Int(frame.width.rounded()))
     }
 
     func stripOffsets(for display: CGDirectDisplayID, key: SpaceKey) -> [CGWindowID: Int] {
