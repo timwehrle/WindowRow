@@ -1,6 +1,7 @@
 import AppKit
 import os
 import Testing
+@testable import WindowRow
 
 @MainActor
 @Test func `denied access never requests layout`() async {
@@ -311,7 +312,10 @@ private final class SpyWindowInput: WindowInputManaging {
     let first = CGRect(x: 0, y: 0, width: 900, height: 600)
     let second = first.offsetBy(dx: 900, dy: 0)
     manager.areas = [1: DisplayArea(bounds: first, viewport: first), 2: DisplayArea(bounds: second, viewport: second)]
-    let spaces = DisplaySpaces(active: [1: SpaceInfo(id: 10, index: 1, count: 1, isFullscreen: true)], live: [10])
+    let spaces = DisplaySpaces(
+        active: [1: SpaceInfo(id: SpaceID(rawValue: 10), index: 1, count: 1, isFullscreen: true)],
+        live: [SpaceID(rawValue: 10)]
+    )
     let presentation = StripPresentation(display: 1, spaces: spaces, strip: nil, owners: [:])
     manager.apply(
         .init(presentation: presentation, fullscreenDisplays: [1], motion: nil, target: nil, ring: nil),

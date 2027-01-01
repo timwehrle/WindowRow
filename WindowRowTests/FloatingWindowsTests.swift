@@ -1,5 +1,6 @@
 import ApplicationServices
 import Testing
+@testable import WindowRow
 
 private func desktopWindows() -> WindowInventory {
     var visible = WindowInventory([])

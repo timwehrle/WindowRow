@@ -1,5 +1,71 @@
 import Foundation
 
+struct PolarOrganizationID: RawRepresentable, Hashable, Codable, Sendable {
+    let rawValue: String
+
+    init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    init?(nonEmpty rawValue: String) {
+        guard !rawValue.isEmpty else { return nil }
+
+        self.rawValue = rawValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        rawValue = try container.decode(String.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+struct PolarBenefitID: RawRepresentable, Hashable, Codable, Sendable {
+    let rawValue: String
+
+    init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    init?(nonEmpty rawValue: String) {
+        guard !rawValue.isEmpty else { return nil }
+
+        self.rawValue = rawValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        rawValue = try container.decode(String.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+struct PolarActivationID: RawRepresentable, Hashable, Codable, Sendable {
+    let rawValue: String
+
+    init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        rawValue = try container.decode(String.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
 enum PolarEnvironment: String, CaseIterable, Codable, Sendable {
     case production
     case sandbox
@@ -22,8 +88,8 @@ struct LicenseConfiguration: Equatable, Sendable {
     static let defaultMaxActivations = 2
 
     let environment: PolarEnvironment
-    let organizationID: String
-    let benefitID: String
+    let organizationID: PolarOrganizationID?
+    let benefitID: PolarBenefitID?
     let checkoutURL: URL?
     let customerPortalURL: URL?
     let trialDuration: TimeInterval
@@ -33,8 +99,8 @@ struct LicenseConfiguration: Equatable, Sendable {
 
     init(
         environment: PolarEnvironment,
-        organizationID: String,
-        benefitID: String,
+        organizationID: PolarOrganizationID?,
+        benefitID: PolarBenefitID?,
         checkoutURL: URL? = nil,
         customerPortalURL: URL? = nil,
         trialDuration: TimeInterval = TimeInterval(Self.defaultTrialDays) * 60 * 60 * 24,
@@ -54,17 +120,17 @@ struct LicenseConfiguration: Equatable, Sendable {
     }
 
     var isConfiguredForPolar: Bool {
-        !organizationID.isEmpty && !benefitID.isEmpty
+        organizationID != nil && benefitID != nil
     }
 
     var missingDistributionKeys: [String] {
         var missing: [String] = []
 
-        if organizationID.isEmpty {
+        if organizationID == nil {
             missing.append("PolarOrganizationID")
         }
 
-        if benefitID.isEmpty {
+        if benefitID == nil {
             missing.append("PolarLicenseBenefitID")
         }
 
@@ -78,8 +144,8 @@ struct LicenseConfiguration: Equatable, Sendable {
         from bundle: Bundle = .main,
         environment: PolarEnvironment = defaultEnvironment
     ) -> Self {
-        let organizationID = trimmedInfoValue(forKey: "PolarOrganizationID", in: bundle)
-        let benefitID = trimmedInfoValue(forKey: "PolarLicenseBenefitID", in: bundle)
+        let organizationID = PolarOrganizationID(nonEmpty: trimmedInfoValue(forKey: "PolarOrganizationID", in: bundle))
+        let benefitID = PolarBenefitID(nonEmpty: trimmedInfoValue(forKey: "PolarLicenseBenefitID", in: bundle))
         let checkoutURL = urlInfoValue(forKey: "PolarCheckoutURL", in: bundle)
         let customerPortalURL = urlInfoValue(forKey: "PolarCustomerPortalURL", in: bundle)
 

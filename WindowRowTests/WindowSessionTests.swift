@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+@testable import WindowRow
 
 private let screen = DisplayArea(
     bounds: CGRect(x: 0, y: 0, width: 1200, height: 900),
@@ -96,7 +97,7 @@ private func temporaryFiles() -> SessionFiles {
     defer { try? FileManager.default.removeItem(at: files.directory) }
     var session = WindowSession(files: files)
     session.setRememberLayout(true)
-    let key = SpaceKey(display: 1, space: 123)
+    let key = SpaceKey(display: 1, space: SpaceID(rawValue: 123))
     let visible = inventory()
     var floating = FloatingWindows()
     let groups = floating.tiledGroups([1: [3, 2, 1]], visible: visible, rules: [:], toggle: 2, placements: [:])
@@ -165,7 +166,7 @@ private func temporaryFiles() -> SessionFiles {
     session.capture(visible: inventory(), candidates: [1], groups: [1: [1]], screens: [1: screen]) { _ in owner }
     var strip = Strip()
     strip.arrange([1], focused: 1, viewport: 1000, settings: Settings())
-    session.save(strips: [SpaceKey(display: 1, space: 1): strip], floating: FloatingWindows())
+    session.save(strips: [SpaceKey(display: 1, space: SpaceID(rawValue: 1)): strip], floating: FloatingWindows())
 
     var restarted = WindowSession(files: files)
     restarted.setRememberLayout(true)

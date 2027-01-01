@@ -18,6 +18,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @ObservationIgnored private var accessCheck: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            return
+        }
+
         #if WINDOWROW_DISTRIBUTION
             let missingKeys = license.configuration.missingDistributionKeys
             precondition(

@@ -3,13 +3,59 @@ import CoreGraphics
 import Foundation
 import os
 
+struct SpaceID: RawRepresentable, Hashable, Codable, Sendable {
+    let rawValue: UInt64
+
+    init(rawValue: UInt64) {
+        self.rawValue = rawValue
+    }
+
+    init?(nonZero rawValue: UInt64) {
+        guard rawValue != 0 else { return nil }
+
+        self.rawValue = rawValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        rawValue = try container.decode(UInt64.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
 struct SpaceKey: Codable, Hashable, Sendable {
     let display: CGDirectDisplayID
-    let space: UInt64
+    let space: SpaceID?
+
+    init(display: CGDirectDisplayID, space: SpaceID?) {
+        self.display = display
+        self.space = space
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case display
+        case space
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        display = try container.decode(CGDirectDisplayID.self, forKey: .display)
+        space = try SpaceID(nonZero: container.decode(UInt64.self, forKey: .space))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(display, forKey: .display)
+        try container.encode(space?.rawValue ?? 0, forKey: .space)
+    }
 }
 
 struct SpaceInfo: Equatable, Sendable {
-    let id: UInt64
+    let id: SpaceID
     let index: Int
     let count: Int
     var isFullscreen = false
@@ -23,9 +69,9 @@ struct SpaceInfo: Equatable, Sendable {
 
 struct DisplaySpaces: Equatable, Sendable {
     let active: [CGDirectDisplayID: SpaceInfo]
-    let live: Set<UInt64>
+    let live: Set<SpaceID>
 
-    private let memberships = OSAllocatedUnfairLock(initialState: [CGWindowID: Set<UInt64>]())
+    private let memberships = OSAllocatedUnfairLock(initialState: [CGWindowID: Set<SpaceID>]())
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.active == rhs.active && lhs.live == rhs.live
@@ -38,7 +84,7 @@ struct DisplaySpaces: Equatable, Sendable {
     }
 
     func key(for display: CGDirectDisplayID) -> SpaceKey {
-        SpaceKey(display: display, space: active[display]?.id ?? 0)
+        SpaceKey(display: display, space: active[display]?.id)
     }
 
     func isComplete(comparedTo previous: DisplaySpaces, displays: [CGDirectDisplayID]) -> Bool {
@@ -66,7 +112,7 @@ struct DisplaySpaces: Equatable, Sendable {
         let raw: CFArray? = copySpacesForWindow(windowID)
         guard let spaces = raw as? [NSNumber], !spaces.isEmpty else { return nil }
 
-        let ids = Set(spaces.map(\.uint64Value))
+        let ids = Set(spaces.compactMap { SpaceID(nonZero: $0.uint64Value) })
         memberships.withLock { $0[windowID] = ids }
         return ids.contains(activeSpace)
     }
@@ -78,7 +124,7 @@ struct DisplaySpaces: Equatable, Sendable {
         guard let raw = snapshot as? [[String: Any]] else { return .empty }
 
         var entries: [String: [String: Any]] = [:]
-        var live: Set<UInt64> = []
+        var live: Set<SpaceID> = []
 
         for entry in raw {
             if let identifier = entry["Display Identifier"] as? String {
@@ -99,7 +145,7 @@ struct DisplaySpaces: Equatable, Sendable {
             let entry = displayEntry(uuid: displayUUID(for: display), entries: entries)
             guard let entry, let identifier = entry["Display Identifier"] as? String, let info = settledSpace(
                 entry: entry,
-                directID: currentManagedSpace(identifier as CFString),
+                directID: SpaceID(nonZero: currentManagedSpace(identifier as CFString)),
                 animating: managedDisplayIsAnimating(identifier as CFString)
             ) else { return nil }
 
@@ -114,14 +160,14 @@ struct DisplaySpaces: Equatable, Sendable {
         return entries.count == 1 ? entries["Main"] : nil
     }
 
-    static func settledSpace(entry: [String: Any], directID: UInt64, animating: Bool) -> SpaceInfo? {
+    static func settledSpace(entry: [String: Any], directID: SpaceID?, animating: Bool) -> SpaceInfo? {
         guard !animating, let spaces = entry["Spaces"] as? [[String: Any]] else { return nil }
 
         // The direct query and the inventory can straddle a switch. Even if both
         // IDs are live, committing now could put windows in the wrong strip.
-        let snapshotID = (entry["Current Space"] as? [String: Any]).flatMap(spaceID(from:)) ?? 0
-        let currentID = directID == 0 ? snapshotID : directID
-        guard currentID != 0, snapshotID == 0 || currentID == snapshotID,
+        let snapshotID = (entry["Current Space"] as? [String: Any]).flatMap(spaceID(from:))
+        guard let currentID = directID ?? snapshotID,
+              snapshotID == nil || currentID == snapshotID,
               let current = spaces.first(where: { spaceID(from: $0) == currentID }) else { return nil }
 
         let desktopIDs = spaces.filter { ($0["type"] as? Int ?? 0) == 0 }.compactMap(spaceID(from:))
@@ -134,13 +180,13 @@ struct DisplaySpaces: Equatable, Sendable {
         )
     }
 
-    private static func spaceID(from dict: [String: Any]) -> UInt64? {
+    private static func spaceID(from dict: [String: Any]) -> SpaceID? {
         if let value = dict["ManagedSpaceID"] as? NSNumber {
-            return value.uint64Value
+            return SpaceID(nonZero: value.uint64Value)
         }
 
         if let value = dict["id64"] as? NSNumber {
-            return value.uint64Value
+            return SpaceID(nonZero: value.uint64Value)
         }
         return nil
     }

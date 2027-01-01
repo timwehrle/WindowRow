@@ -2,15 +2,15 @@ import Foundation
 import os
 
 struct PolarActivationResult: Equatable, Sendable {
-    let activationID: String
-    let benefitID: String
+    let activationID: PolarActivationID
+    let benefitID: PolarBenefitID
     let status: String
     let expiresAt: Date?
     let limitActivations: Int?
 }
 
 struct PolarValidationResult: Equatable, Sendable {
-    let benefitID: String
+    let benefitID: PolarBenefitID
     let status: String
     let expiresAt: Date?
     let limitActivations: Int?
@@ -76,13 +76,13 @@ protocol PolarLicenseClientProtocol: Sendable {
 
     func validate(
         key: String,
-        activationID: String,
+        activationID: PolarActivationID,
         configuration: LicenseConfiguration
     ) async throws(PolarLicenseError) -> PolarValidationResult
 
     func deactivate(
         key: String,
-        activationID: String,
+        activationID: PolarActivationID,
         configuration: LicenseConfiguration
     ) async throws(PolarLicenseError)
 }
@@ -109,13 +109,15 @@ struct PolarLicenseClient: PolarLicenseClientProtocol {
         label: String,
         configuration: LicenseConfiguration
     ) async throws(PolarLicenseError) -> PolarActivationResult {
-        guard configuration.isConfiguredForPolar else {
+        guard let organizationID = configuration.organizationID,
+              let benefitID = configuration.benefitID
+        else {
             throw .notConfigured
         }
 
         let payload = ActivateRequest(
             key: key,
-            organizationID: configuration.organizationID,
+            organizationID: organizationID,
             label: label
         )
         let (data, statusCode) = try await performPost(
@@ -136,7 +138,7 @@ struct PolarLicenseClient: PolarLicenseClientProtocol {
             throw .invalidResponse
         }
 
-        guard decoded.licenseKey.benefitID == configuration.benefitID else {
+        guard decoded.licenseKey.benefitID == benefitID else {
             // Release the accidental activation slot for the unrelated product on a best-effort basis.
             try? await deactivate(
                 key: key,
@@ -157,16 +159,18 @@ struct PolarLicenseClient: PolarLicenseClientProtocol {
 
     func validate(
         key: String,
-        activationID: String,
+        activationID: PolarActivationID,
         configuration: LicenseConfiguration
     ) async throws(PolarLicenseError) -> PolarValidationResult {
-        guard configuration.isConfiguredForPolar else {
+        guard let organizationID = configuration.organizationID,
+              let benefitID = configuration.benefitID
+        else {
             throw .notConfigured
         }
 
         let payload = ValidateRequest(
             key: key,
-            organizationID: configuration.organizationID,
+            organizationID: organizationID,
             activationID: activationID
         )
         let (data, statusCode) = try await performPost(
@@ -187,7 +191,7 @@ struct PolarLicenseClient: PolarLicenseClientProtocol {
             throw .invalidResponse
         }
 
-        guard decoded.benefitID == configuration.benefitID else {
+        guard decoded.benefitID == benefitID else {
             throw .wrongProduct
         }
 
@@ -205,16 +209,18 @@ struct PolarLicenseClient: PolarLicenseClientProtocol {
 
     func deactivate(
         key: String,
-        activationID: String,
+        activationID: PolarActivationID,
         configuration: LicenseConfiguration
     ) async throws(PolarLicenseError) {
-        guard configuration.isConfiguredForPolar else {
+        guard let organizationID = configuration.organizationID,
+              configuration.benefitID != nil
+        else {
             throw .notConfigured
         }
 
         let payload = DeactivateRequest(
             key: key,
-            organizationID: configuration.organizationID,
+            organizationID: organizationID,
             activationID: activationID
         )
         let (data, statusCode) = try await performPost(
@@ -353,7 +359,7 @@ struct PolarLicenseClient: PolarLicenseClientProtocol {
 
 private struct ActivateRequest: Encodable {
     let key: String
-    let organizationID: String
+    let organizationID: PolarOrganizationID
     let label: String
 
     enum CodingKeys: String, CodingKey {
@@ -365,8 +371,8 @@ private struct ActivateRequest: Encodable {
 
 private struct ValidateRequest: Encodable {
     let key: String
-    let organizationID: String
-    let activationID: String
+    let organizationID: PolarOrganizationID
+    let activationID: PolarActivationID
 
     enum CodingKeys: String, CodingKey {
         case activationID = "activation_id"
@@ -377,8 +383,8 @@ private struct ValidateRequest: Encodable {
 
 private struct DeactivateRequest: Encodable {
     let key: String
-    let organizationID: String
-    let activationID: String
+    let organizationID: PolarOrganizationID
+    let activationID: PolarActivationID
 
     enum CodingKeys: String, CodingKey {
         case activationID = "activation_id"
@@ -388,7 +394,7 @@ private struct DeactivateRequest: Encodable {
 }
 
 private struct ActivateResponse: Decodable {
-    let id: String
+    let id: PolarActivationID
     let licenseKey: LicenseKeyPayload
 
     enum CodingKeys: String, CodingKey {
@@ -398,7 +404,7 @@ private struct ActivateResponse: Decodable {
 }
 
 private struct LicenseKeyPayload: Decodable {
-    let benefitID: String
+    let benefitID: PolarBenefitID
     let status: String
     let expiresAt: Date?
     let limitActivations: Int?
@@ -412,7 +418,7 @@ private struct LicenseKeyPayload: Decodable {
 }
 
 private struct ValidateResponse: Decodable {
-    let benefitID: String
+    let benefitID: PolarBenefitID
     let status: String
     let expiresAt: Date?
     let limitActivations: Int?

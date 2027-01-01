@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import os
 import Testing
+@testable import WindowRow
 
 @Test func `only option scroll moves the strip and locks the swipe axis`() throws {
     let event = try #require(

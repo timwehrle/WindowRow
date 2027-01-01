@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+@testable import WindowRow
 
 @Test func `moving focus right slides the front icon left and brings its neighbor to center`() {
     let apps = ["a", "b", "c"]
@@ -36,8 +37,11 @@ import Testing
 }
 
 private let desktopSpaces = DisplaySpaces(
-    active: [1: SpaceInfo(id: 10, index: 1, count: 2), 2: SpaceInfo(id: 20, index: 2, count: 2)],
-    live: [10, 20]
+    active: [
+        1: SpaceInfo(id: SpaceID(rawValue: 10), index: 1, count: 2),
+        2: SpaceInfo(id: SpaceID(rawValue: 20), index: 2, count: 2)
+    ],
+    live: [SpaceID(rawValue: 10), SpaceID(rawValue: 20)]
 )
 
 @Test func `incomplete Space scans preserve column order widths focus and scroll`() {
@@ -96,7 +100,10 @@ private let desktopSpaces = DisplaySpaces(
 
 @Test func `switching again restarts confirmation even when both Spaces are empty`() {
     let first = SpaceScan(displays: [1], spaces: desktopSpaces, groups: [:])
-    let other = DisplaySpaces(active: [1: SpaceInfo(id: 20, index: 2, count: 2)], live: [10, 20])
+    let other = DisplaySpaces(
+        active: [1: SpaceInfo(id: SpaceID(rawValue: 20), index: 2, count: 2)],
+        live: [SpaceID(rawValue: 10), SpaceID(rawValue: 20)]
+    )
     let second = SpaceScan(displays: [1], spaces: other, groups: [:], previous: first)
     let confirmed = SpaceScan(displays: [1], spaces: other, groups: [:], previous: second)
     func waiting(_ sample: SpaceScan) -> Bool {
@@ -114,8 +121,11 @@ private let desktopSpaces = DisplaySpaces(
 
 @Test func `creating a desktop without entering it requires fresh matching scans`() {
     let created = DisplaySpaces(
-        active: [1: SpaceInfo(id: 10, index: 1, count: 3), 2: SpaceInfo(id: 20, index: 2, count: 3)],
-        live: [10, 20, 30]
+        active: [
+            1: SpaceInfo(id: SpaceID(rawValue: 10), index: 1, count: 3),
+            2: SpaceInfo(id: SpaceID(rawValue: 20), index: 2, count: 3)
+        ],
+        live: [SpaceID(rawValue: 10), SpaceID(rawValue: 20), SpaceID(rawValue: 30)]
     )
     let ids: [CGDirectDisplayID: [CGWindowID]] = [1: [42]]
     let before = SpaceScan(displays: [1, 2], spaces: desktopSpaces, groups: ids)
@@ -152,7 +162,7 @@ private let desktopSpaces = DisplaySpaces(
     let owners: [CGWindowID: pid_t] = [1: 11, 2: 12, 3: 13, 4: 14, 5: 15]
     let presentation = StripPresentation(display: 2, spaces: desktopSpaces, strip: strip, owners: owners)
     let apps: [pid_t: String] = [11: "a", 13: "c", 14: "d", 15: "another display"]
-    #expect(presentation.space?.id == 20)
+    #expect(presentation.space?.id == SpaceID(rawValue: 20))
     #expect(presentation.row { apps[$0] }.positions == ["a": -1, "c": 0, "d": 1])
     let empty = StripPresentation(display: 1, spaces: desktopSpaces, strip: nil, owners: owners)
     #expect(empty.row { apps[$0] }.positions.isEmpty)
@@ -200,13 +210,13 @@ private let desktopSpaces = DisplaySpaces(
 @Test func `temporary Space lookup failure cannot replace a known Space with zero`() {
     #expect(!DisplaySpaces.empty.isComplete(comparedTo: desktopSpaces, displays: [1, 2]))
     #expect(DisplaySpaces.empty.isComplete(comparedTo: .empty, displays: [1]))
-    let partial = DisplaySpaces(active: desktopSpaces.active, live: [20])
+    let partial = DisplaySpaces(active: desktopSpaces.active, live: [SpaceID(rawValue: 20)])
     #expect(!partial.isComplete(comparedTo: desktopSpaces, displays: [1, 2]))
 }
 
 @Test func `space transition glides directionally and settles cleanly`() {
-    let first = SpaceInfo(id: 10, index: 1, count: 3)
-    let second = SpaceInfo(id: 20, index: 2, count: 3)
+    let first = SpaceInfo(id: SpaceID(rawValue: 10), index: 1, count: 3)
+    let second = SpaceInfo(id: SpaceID(rawValue: 20), index: 2, count: 3)
 
     let forward = SpaceTransition(from: first, to: second)
     let backward = SpaceTransition(from: second, to: first)
@@ -242,19 +252,19 @@ private let desktopSpaces = DisplaySpaces(
         "Current Space": ["ManagedSpaceID": 20],
         "Spaces": [["id64": 10], ["id64": 20]]
     ]
-    let expected = SpaceInfo(id: 20, index: 2, count: 2)
-    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 20, animating: true) == nil)
-    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 10, animating: false) == nil)
-    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 20, animating: false) == expected)
-    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 0, animating: false) == expected)
+    let expected = SpaceInfo(id: SpaceID(rawValue: 20), index: 2, count: 2)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: SpaceID(rawValue: 20), animating: true) == nil)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: SpaceID(rawValue: 10), animating: false) == nil)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: SpaceID(rawValue: 20), animating: false) == expected)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: nil, animating: false) == expected)
 }
 
 @Test func `direct Space lookup recovers a missing current ID only on its own display`() {
     let entry = ["Spaces": [["ManagedSpaceID": 10], ["ManagedSpaceID": 30, "type": 4]]]
-    let expected = SpaceInfo(id: 10, index: 1, count: 1)
-    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 10, animating: false) == expected)
-    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 20, animating: false) == nil)
-    #expect(DisplaySpaces.settledSpace(entry: entry, directID: 0, animating: false) == nil)
+    let expected = SpaceInfo(id: SpaceID(rawValue: 10), index: 1, count: 1)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: SpaceID(rawValue: 10), animating: false) == expected)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: SpaceID(rawValue: 20), animating: false) == nil)
+    #expect(DisplaySpaces.settledSpace(entry: entry, directID: nil, animating: false) == nil)
 }
 
 @Test func `WindowServer Space arrays are managed and resolve the main display`() throws {
@@ -266,7 +276,7 @@ private let desktopSpaces = DisplaySpaces(
     let display = CGMainDisplayID()
     let spaces = try #require(DisplaySpaces.current(for: [display]))
     let active = try #require(spaces.active[display])
-    #expect(active.id != 0)
+    #expect(active.id.rawValue != 0)
     #expect(spaces.live.contains(active.id))
 }
 
@@ -323,7 +333,10 @@ private let desktopSpaces = DisplaySpaces(
 @Test func `a delayed icon on a new Space recovers without a new desktop snapshot`() {
     var strip = Strip()
     strip.arrange([1], focused: 1, viewport: 800, settings: Settings())
-    let newSpaces = DisplaySpaces(active: [1: SpaceInfo(id: 30, index: 3, count: 3)], live: [10, 20, 30])
+    let newSpaces = DisplaySpaces(
+        active: [1: SpaceInfo(id: SpaceID(rawValue: 30), index: 3, count: 3)],
+        live: [SpaceID(rawValue: 10), SpaceID(rawValue: 20), SpaceID(rawValue: 30)]
+    )
     let apps = StripPresentation(display: 1, spaces: newSpaces, strip: strip, owners: [1: 11])
     var lookups = 0
     let indicator = StripIndicator(bundleID: { String($0) }, loadIcon: { _ in
@@ -335,16 +348,20 @@ private let desktopSpaces = DisplaySpaces(
     #expect(indicator.stack == nil)
     indicator.retryMissingIcons()
     #expect(indicator.stack != nil)
-    #expect(indicator.space?.id == 30)
+    #expect(indicator.space?.id == SpaceID(rawValue: 30))
     indicator.retryMissingIcons()
     #expect(lookups == 2)
 }
 
 @Test func `native full screen retains its Space ID without a desktop direction`() throws {
     let entry = ["Spaces": [["id64": 10], ["id64": 20], ["id64": 30, "type": 4]]]
-    let full = try #require(DisplaySpaces.settledSpace(entry: entry, directID: 30, animating: false))
-    let desktop = try #require(DisplaySpaces.settledSpace(entry: entry, directID: 20, animating: false))
-    #expect(full.id == 30)
+    let full = try #require(DisplaySpaces.settledSpace(entry: entry, directID: SpaceID(rawValue: 30), animating: false))
+    let desktop = try #require(DisplaySpaces.settledSpace(
+        entry: entry,
+        directID: SpaceID(rawValue: 20),
+        animating: false
+    ))
+    #expect(full.id == SpaceID(rawValue: 30))
     #expect(full.isFullscreen)
     #expect(full.label == "Full Screen")
     #expect(desktop.label == "Desktop 2 of 2")

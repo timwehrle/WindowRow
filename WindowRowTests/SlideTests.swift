@@ -1,5 +1,6 @@
 import QuartzCore
 import Testing
+@testable import WindowRow
 
 @Test func `slide uses elapsed time and settles after dropped frames`() {
     var fast = Slide(at: 0)

@@ -3,7 +3,7 @@ import Security
 
 struct LicenseRecord: Codable, Equatable, Sendable {
     let key: String
-    let activationID: String
+    let activationID: PolarActivationID
     let activatedAt: Date
     var lastValidatedAt: Date
     var expiresAt: Date?

@@ -1,6 +1,7 @@
 import Foundation
 import os
 import Testing
+@testable import WindowRow
 
 @Test func `serialized settings round-trip through parse`() throws {
     let defaults = Settings()

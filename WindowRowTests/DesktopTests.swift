@@ -2,6 +2,7 @@ import ApplicationServices
 import Foundation
 import os
 import Testing
+@testable import WindowRow
 
 private let initial = CGRect(x: 0, y: 0, width: 800, height: 600)
 private let target = CGRect(x: 50, y: 10, width: 500, height: 700)

@@ -2,6 +2,7 @@ import ApplicationServices
 import Foundation
 import os
 import Testing
+@testable import WindowRow
 
 private let initial = CGRect(x: 0, y: 0, width: 800, height: 600)
 private let target = initial.offsetBy(dx: 20, dy: 0)

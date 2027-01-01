@@ -9,6 +9,7 @@
 		"preview": "astro preview",
 		"astro": "astro",
 		"lint": "prettier --check . && eslint .",
+		"typecheck": "astro sync && tsc --noEmit",
 		"format": "prettier --write ."
 	},
 	"dependencies": {

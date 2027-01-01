@@ -1,5 +1,6 @@
 import CoreGraphics
 import Testing
+@testable import WindowRow
 
 private extension Strip {
     var positions: [UInt32: Int] {

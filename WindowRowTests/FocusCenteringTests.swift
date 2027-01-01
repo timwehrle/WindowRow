@@ -1,4 +1,5 @@
 import Testing
+@testable import WindowRow
 
 @Test func `always centers edge windows and adapts to confirmed widths`() {
     var strip = Strip()

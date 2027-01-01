@@ -493,7 +493,7 @@ extension Desktop {
         // An incomplete list from Mission Control must not evict an inactive strip.
         if !currentSpaces.live.isEmpty {
             let recent = spaces.live.union(currentSpaces.live)
-            strips = strips.filter { $0.key.space == 0 || recent.contains($0.key.space) }
+            strips = strips.filter { $0.key.space.map(recent.contains) ?? true }
         }
         spaces = currentSpaces
         let newIDs = discovery?.newWindows(in: scan, owners: visible.owners, spaces: spaces) ?? []

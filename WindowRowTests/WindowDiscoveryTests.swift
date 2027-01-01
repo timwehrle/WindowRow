@@ -1,6 +1,7 @@
 import ApplicationServices
 import Foundation
 import Testing
+@testable import WindowRow
 
 private let startFrame = CGRect(x: 10, y: 30, width: 750, height: 500)
 private let desired = CGRect(x: 0, y: 0, width: 600, height: 800)
@@ -48,7 +49,7 @@ private func signature(
 @Test func `Space changes and recovery polls rebuild membership even with unchanged geometry`() {
     let current = signature([1: 10])
     let discovery = WindowDiscovery(signature: current, scan: Desktop.Scan())
-    let switched = signature([1: 10], spaces: DisplaySpaces(active: [:], live: [42]))
+    let switched = signature([1: 10], spaces: DisplaySpaces(active: [:], live: [SpaceID(rawValue: 42)]))
     #expect(discovery.refreshPIDs(for: switched, reason: .inventoryChanged) == nil)
     #expect(discovery.refreshPIDs(for: current, reason: .poll) == nil)
     #expect(discovery.refreshPIDs(for: current, reason: .spaceChanged) == nil)

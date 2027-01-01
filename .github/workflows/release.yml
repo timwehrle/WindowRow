@@ -42,10 +42,29 @@ jobs:
       - name: Require release notes
         run: test -s "Website/src/releases/$VERSION.md"
 
+      - name: Identify Xcode build
+        id: xcode
+        run: echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Swift packages cache
+        uses: actions/cache/restore@v6
+        with:
+          path: DerivedData/SourcePackages
+          key: windowrow-spm-${{ runner.os }}-${{ hashFiles('WindowRow.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
+      - name: Restore Xcode compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/windowrow/compiler
+          key: windowrow-cas-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('WindowRow/**/*.swift', 'WindowRowTests/**/*.swift', 'WindowRow.xcodeproj/project.xcproj') }}
+          restore-keys: |
+            windowrow-cas-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-
+
       - name: Run tests
         run: |
-          xcodebuild build test -configuration Debug -scheme WindowRow -destination 'platform=macOS' -derivedDataPath DerivedData \
-            -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
+          xcodebuild test -configuration Debug -scheme WindowRow -destination 'platform=macOS' -derivedDataPath DerivedData \
+            -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$HOME/.cache/windowrow/compiler"
 
       - name: Test release notes and publisher
         run: Scripts/release/test.sh "$PWD/DerivedData/Build/Products/Debug/Window Row.app"

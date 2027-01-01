@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import WindowRow
 
 @MainActor
 @Test func `trial starts only after accessibility setup completes`() {
@@ -48,7 +49,7 @@ import Testing
 
     #expect(controller.state == .licensed)
     #expect(controller.activeRecord?.maskedKey == "••••-••••-••••-A3F2")
-    #expect(store.licenses[.sandbox]?.activationID == "act-stub")
+    #expect(store.licenses[.sandbox]?.activationID == PolarActivationID(rawValue: "act-stub"))
 
     try await controller.deactivate()
     #expect(controller.activeRecord == nil)
@@ -153,8 +154,8 @@ import Testing
 
     let missing = LicenseConfiguration(
         environment: .production,
-        organizationID: "",
-        benefitID: "",
+        organizationID: nil,
+        benefitID: nil,
         checkoutURL: nil
     ).missingDistributionKeys
     #expect(missing == ["PolarOrganizationID", "PolarLicenseBenefitID", "PolarCheckoutURL"])
@@ -163,8 +164,8 @@ import Testing
 private extension LicenseConfiguration {
     static let testConfig = LicenseConfiguration(
         environment: .sandbox,
-        organizationID: "org-test",
-        benefitID: "ben-test",
+        organizationID: PolarOrganizationID(rawValue: "org-test"),
+        benefitID: PolarBenefitID(rawValue: "ben-test"),
         checkoutURL: URL(string: "https://polar.sh/windowrow")
     )
 }
@@ -226,8 +227,8 @@ private final class InMemoryLicenseStore: LicenseStoring, @unchecked Sendable {
 private final class StubPolarClient: PolarLicenseClientProtocol, @unchecked Sendable {
     var activateResult: Result<PolarActivationResult, PolarLicenseError> = .success(
         PolarActivationResult(
-            activationID: "act-stub",
-            benefitID: "ben-test",
+            activationID: PolarActivationID(rawValue: "act-stub"),
+            benefitID: PolarBenefitID(rawValue: "ben-test"),
             status: "granted",
             expiresAt: nil,
             limitActivations: 2
@@ -235,7 +236,7 @@ private final class StubPolarClient: PolarLicenseClientProtocol, @unchecked Send
     )
     var validateResult: Result<PolarValidationResult, PolarLicenseError> = .success(
         PolarValidationResult(
-            benefitID: "ben-test",
+            benefitID: PolarBenefitID(rawValue: "ben-test"),
             status: "granted",
             expiresAt: nil,
             limitActivations: 2
@@ -253,7 +254,7 @@ private final class StubPolarClient: PolarLicenseClientProtocol, @unchecked Send
 
     func validate(
         key _: String,
-        activationID _: String,
+        activationID _: PolarActivationID,
         configuration _: LicenseConfiguration
     ) async throws(PolarLicenseError) -> PolarValidationResult {
         try validateResult.get()
@@ -261,7 +262,7 @@ private final class StubPolarClient: PolarLicenseClientProtocol, @unchecked Send
 
     func deactivate(
         key _: String,
-        activationID _: String,
+        activationID _: PolarActivationID,
         configuration _: LicenseConfiguration
     ) async throws(PolarLicenseError) {
         if let deactivateError { throw deactivateError }

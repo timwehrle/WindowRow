@@ -1,5 +1,6 @@
 import AppKit
 import Testing
+@testable import WindowRow
 
 @Test func `setup follows both permission pane changes and retains the new flow on later systems`() {
     func setup(_ major: Int, _ minor: Int) -> WindowAccessSetup {

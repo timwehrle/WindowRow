@@ -1,6 +1,7 @@
 import AppKit
 import os
 import Testing
+@testable import WindowRow
 
 @Test func `overlays use the primary screen origin for displays above and left`() {
     let frame = CGRect(x: -800, y: -600, width: 500, height: 400)

@@ -1,6 +1,7 @@
 import AppKit
 import os
 import Testing
+@testable import WindowRow
 
 @Test func `a divider stops at the adjacent app minimum`() {
     var strip = Strip()

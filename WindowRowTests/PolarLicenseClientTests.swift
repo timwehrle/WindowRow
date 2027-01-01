@@ -1,10 +1,11 @@
 import Foundation
 import Testing
+@testable import WindowRow
 
 @Test func `license record derives masked display key`() {
     let record = LicenseRecord(
         key: "WROW-1C28-5B2D-a3f2",
-        activationID: "act-1",
+        activationID: PolarActivationID(rawValue: "act-1"),
         activatedAt: Date(timeIntervalSince1970: 1000),
         lastValidatedAt: Date(timeIntervalSince1970: 1000),
         expiresAt: nil
@@ -13,7 +14,7 @@ import Testing
 
     let empty = LicenseRecord(
         key: "----",
-        activationID: "act-2",
+        activationID: PolarActivationID(rawValue: "act-2"),
         activatedAt: Date(timeIntervalSince1970: 1000),
         lastValidatedAt: Date(timeIntervalSince1970: 1000),
         expiresAt: nil
@@ -24,8 +25,8 @@ import Testing
 @Test func `polar client activates and validates matching benefit`() async throws {
     let config = LicenseConfiguration(
         environment: .sandbox,
-        organizationID: "org-123",
-        benefitID: "ben-windowrow"
+        organizationID: PolarOrganizationID(rawValue: "org-123"),
+        benefitID: PolarBenefitID(rawValue: "ben-windowrow")
     )
     let client = PolarLicenseClient { request in
         let url = try #require(request.url)
@@ -69,8 +70,8 @@ import Testing
     }
 
     let activation = try await client.activate(key: "TEST-KEY", label: "MacBook Pro", configuration: config)
-    #expect(activation.activationID == "act-999")
-    #expect(activation.benefitID == "ben-windowrow")
+    #expect(activation.activationID == PolarActivationID(rawValue: "act-999"))
+    #expect(activation.benefitID == PolarBenefitID(rawValue: "ben-windowrow"))
     #expect(activation.limitActivations == 2)
 
     let validation = try await client.validate(
@@ -79,14 +80,14 @@ import Testing
         configuration: config
     )
     #expect(validation.status == "granted")
-    #expect(validation.benefitID == "ben-windowrow")
+    #expect(validation.benefitID == PolarBenefitID(rawValue: "ben-windowrow"))
 }
 
 @Test func `polar client rejects license key for another benefit and cleans up activation`() async {
     let config = LicenseConfiguration(
         environment: .sandbox,
-        organizationID: "org-123",
-        benefitID: "ben-windowrow"
+        organizationID: PolarOrganizationID(rawValue: "org-123"),
+        benefitID: PolarBenefitID(rawValue: "ben-windowrow")
     )
     let recorder = RequestPathRecorder()
     let client = PolarLicenseClient { request in
@@ -133,8 +134,8 @@ import Testing
 @Test func `polar client maps status codes and 403 details accurately`() async {
     let config = LicenseConfiguration(
         environment: .production,
-        organizationID: "org-123",
-        benefitID: "ben-windowrow"
+        organizationID: PolarOrganizationID(rawValue: "org-123"),
+        benefitID: PolarBenefitID(rawValue: "ben-windowrow")
     )
 
     func makeClient(status: Int, body: String = "") -> PolarLicenseClient {
@@ -164,15 +165,15 @@ import Testing
     }
     await #expect(throws: PolarLicenseError.invalidKey) {
         try await makeClient(status: 404)
-            .validate(key: "KEY", activationID: "act", configuration: config)
+            .validate(key: "KEY", activationID: PolarActivationID(rawValue: "act"), configuration: config)
     }
     await #expect(throws: PolarLicenseError.rateLimited) {
         try await makeClient(status: 429)
-            .validate(key: "KEY", activationID: "act", configuration: config)
+            .validate(key: "KEY", activationID: PolarActivationID(rawValue: "act"), configuration: config)
     }
     await #expect(throws: PolarLicenseError.serverError(503)) {
         try await makeClient(status: 503)
-            .validate(key: "KEY", activationID: "act", configuration: config)
+            .validate(key: "KEY", activationID: PolarActivationID(rawValue: "act"), configuration: config)
     }
     #expect(PolarLicenseError.rateLimited.isTransient)
     #expect(PolarLicenseError.serverError(500).isTransient)

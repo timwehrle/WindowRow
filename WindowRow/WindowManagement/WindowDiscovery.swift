@@ -48,7 +48,7 @@ struct WindowDiscovery {
             }
         case .focusChanged, .inventoryChanged:
             break
-        default:
+        case .poll, .spaceChanged, .toggleFloating, .windowsChanged:
             return nil
         }
 
