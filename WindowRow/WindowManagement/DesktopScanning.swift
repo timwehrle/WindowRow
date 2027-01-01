@@ -327,7 +327,12 @@ extension Desktop {
         var scan = Scan()
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.1)
-        guard let items = try app.attribute(kAXWindowsAttribute) as? [AXUIElement] else { return nil }
+        var items = try app.attribute(kAXWindowsAttribute) as? [AXUIElement]
+
+        if items?.isEmpty != false, visible.owners.values.contains(pid), app.enableManualAccessibility() {
+            items = try app.attribute(kAXWindowsAttribute) as? [AXUIElement]
+        }
+        guard let items else { return nil }
 
         if pid == context.request.frontmost {
             scan.focus.read { () throws(AXTimeout) in

@@ -62,6 +62,16 @@ struct WindowAttributes {
 }
 
 extension AXUIElement {
+    /// Chromium, Electron, and Gecko apps lazily build their AX tree until
+    /// AXManualAccessibility is enabled. Only toggle it when not already set.
+    @discardableResult
+    func enableManualAccessibility() -> Bool {
+        let name = "AXManualAccessibility"
+        guard (try? attribute(name)) as? Bool != true else { return false }
+
+        return AXUIElementSetAttributeValue(self, name as CFString, kCFBooleanTrue) == .success
+    }
+
     func attribute(_ name: String) throws(AXTimeout) -> CFTypeRef? {
         var value: CFTypeRef?
         guard try succeeded(AXUIElementCopyAttributeValue(self, name as CFString, &value)) else {

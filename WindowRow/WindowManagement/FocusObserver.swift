@@ -4,7 +4,9 @@ import Foundation
 extension Notification.Name {
     static let windowFocusChanged = Notification.Name("WindowRow.windowFocusChanged")
     static let elementDestroyed = Notification.Name("WindowRow.elementDestroyed")
+    static let windowCreated = Notification.Name("WindowRow.windowCreated")
     static let windowStructureChanged = Notification.Name("WindowRow.windowStructureChanged")
+    static let windowGeometryChanged = Notification.Name("WindowRow.windowGeometryChanged")
 }
 
 /// Maintains persistent AX observers for running regular applications so focus
@@ -18,13 +20,19 @@ actor FocusObserver {
 
     private static let notifications: [String] = [
         kAXFocusedWindowChangedNotification,
+        kAXMainWindowChangedNotification,
         kAXWindowCreatedNotification,
         kAXUIElementDestroyedNotification,
         kAXWindowMiniaturizedNotification,
-        kAXWindowDeminiaturizedNotification
+        kAXWindowDeminiaturizedNotification,
+        kAXMovedNotification,
+        kAXResizedNotification
     ]
 
+    private static let retryDelaysMilliseconds = [100, 300, 1000]
+
     private var entries: [pid_t: Entry] = [:]
+    private var retries: [pid_t: Task<Void, Never>] = [:]
 
     func observeAll(_ pids: [pid_t]) {
         for pid in pids {
@@ -37,6 +45,16 @@ actor FocusObserver {
 
         if let existing = entries[pid], existing.pending.isEmpty { return }
 
+        let complete = attach(pid)
+
+        if complete {
+            retries.removeValue(forKey: pid)?.cancel()
+        } else if retries[pid] == nil {
+            scheduleRetries(for: pid)
+        }
+    }
+
+    private func attach(_ pid: pid_t) -> Bool {
         var entry: Entry
 
         if let existing = entries[pid] {
@@ -47,13 +65,20 @@ actor FocusObserver {
                 var source: pid_t = 0
                 AXUIElementGetPid(element, &source)
                 let name: Notification.Name = switch notification as String {
-                case kAXFocusedWindowChangedNotification: .windowFocusChanged
-                case kAXUIElementDestroyedNotification: .elementDestroyed
-                default: .windowStructureChanged
+                case kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification:
+                    .windowFocusChanged
+                case kAXUIElementDestroyedNotification:
+                    .elementDestroyed
+                case kAXWindowCreatedNotification:
+                    .windowCreated
+                case kAXMovedNotification, kAXResizedNotification:
+                    .windowGeometryChanged
+                default:
+                    .windowStructureChanged
                 }
                 NotificationCenter.default.post(name: name, object: source == 0 ? nil : NSNumber(value: source))
             }, &created)
-            guard result == .success, let created else { return }
+            guard result == .success, let created else { return false }
 
             entry = Entry(observer: created, pending: Self.notifications)
         }
@@ -72,7 +97,7 @@ actor FocusObserver {
                 remaining.append(notification)
             }
         }
-        guard registeredAny else { return }
+        guard registeredAny else { return false }
 
         if !entry.attached {
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(entry.observer), .commonModes)
@@ -80,15 +105,42 @@ actor FocusObserver {
         }
         entry.pending = remaining
         entries[pid] = entry
+        return remaining.isEmpty
+    }
+
+    private func scheduleRetries(for pid: pid_t) {
+        retries[pid] = Task { [weak self] in
+            for delay in Self.retryDelaysMilliseconds {
+                do {
+                    try await Task.sleep(for: .milliseconds(delay))
+                } catch { return }
+                guard let self, !Task.isCancelled else { return }
+
+                if await attach(pid) {
+                    await clearRetry(pid)
+                    return
+                }
+            }
+            await self?.clearRetry(pid)
+        }
+    }
+
+    private func clearRetry(_ pid: pid_t) {
+        retries.removeValue(forKey: pid)
     }
 
     func remove(_ pid: pid_t) {
+        retries.removeValue(forKey: pid)?.cancel()
         guard let entry = entries.removeValue(forKey: pid), entry.attached else { return }
 
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(entry.observer), .commonModes)
     }
 
     func stopAll() {
+        for task in retries.values {
+            task.cancel()
+        }
+        retries.removeAll()
         for entry in entries.values where entry.attached {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(entry.observer), .commonModes)
         }

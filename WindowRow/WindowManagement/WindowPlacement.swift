@@ -181,6 +181,10 @@ struct WindowPlacement {
         return result
     }
 
+    func needsInitialSize(for size: CGSize, current: CGSize) -> Bool {
+        current != size && resize?.target != size
+    }
+
     /// Verify only the last visible slide position. Some apps acknowledge the
     /// write while still reporting the prior frame. Bound correction to one write.
     mutating func movePosition(
@@ -210,7 +214,8 @@ struct WindowPlacement {
         to target: CGRect,
         now: TimeInterval,
         setSize: (CGSize) -> AXError,
-        setPosition: (CGPoint) -> AXError
+        setPosition: (CGPoint) -> AXError,
+        readSize: (() -> CGSize?)? = nil
     ) -> AXError {
         if viewportHeight != target.height {
             limits.removeAll()
@@ -220,9 +225,13 @@ struct WindowPlacement {
         var target = target
         target.size = resolvedSize(target.size)
         var result = AXError.success
+        var resized = false
 
-        // Some apps limit the new width to the space right of their current origin.
-        if target.width > frame.width, target.minX < frame.minX {
+        // Some apps clamp the new size to the space available from their current origin.
+        let needsPreMove = (target.width > frame.width && target.minX < frame.minX)
+            || (target.height > frame.height && target.minY < frame.minY)
+
+        if needsPreMove {
             let position = setPosition(target.origin)
             guard position == .success else { return position }
 
@@ -249,18 +258,40 @@ struct WindowPlacement {
                 }
 
                 if result == .success {
+                    resized = true
                     frame.size = target.size
                 }
             }
         }
+
+        var movedAfterResize = false
 
         if frame.origin != target.origin, !Task.isCancelled {
             let position = setPosition(target.origin)
 
             if position == .success {
                 recordPosition(target.origin)
+                movedAfterResize = true
             } else {
                 return position
+            }
+        }
+
+        // A resize performed before moving (e.g., across displays or right/down)
+        // can be clamped to the old display bounds. Re-apply once at the destination.
+        if resized, movedAfterResize, !Task.isCancelled,
+           let actual = readSize?(),
+           abs(actual.width - target.size.width) >= 1 || abs(actual.height - target.size.height) >= 1
+        {
+            let retry = setSize(target.size)
+
+            if retry == .cannotComplete {
+                resize = nil
+                return retry
+            }
+
+            if retry != .success {
+                frame.size = actual
             }
         }
         return result

@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @ObservationIgnored private var setupWindow: NSWindow?
     @ObservationIgnored private var trialExpiredWindow: NSWindow?
     @ObservationIgnored private var destructionCheck: Task<Void, Never>?
+    @ObservationIgnored private var creationSettleCheck: Task<Void, Never>?
+    @ObservationIgnored private var geometryCheck: Task<Void, Never>?
     @ObservationIgnored private var accessCheck: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -67,7 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowFocusChanged(_:)), name: .windowFocusChanged, object: nil)
         center.addObserver(self, selector: #selector(elementDestroyed), name: .elementDestroyed, object: nil)
+        center.addObserver(self, selector: #selector(windowCreated), name: .windowCreated, object: nil)
         center.addObserver(self, selector: #selector(windowsChanged), name: .windowStructureChanged, object: nil)
+        center.addObserver(self, selector: #selector(windowGeometryChanged), name: .windowGeometryChanged, object: nil)
         center.addObserver(
             self, selector: #selector(refresh), name: NSApplication.didChangeScreenParametersNotification, object: nil
         )
@@ -116,6 +120,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         destructionCheck = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(40))
             self?.destructionCheck = nil
+            self?.manager.checkInventory()
+        }
+    }
+
+    @objc private func windowCreated() {
+        manager.windowsChanged()
+
+        // Newly created windows may not be onscreen yet or may restore their
+        // own saved frame shortly after creation. Re-check once after settling.
+        creationSettleCheck?.cancel()
+        creationSettleCheck = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(200))
+            } catch { return }
+            self?.creationSettleCheck = nil
+            self?.manager.checkInventory()
+        }
+    }
+
+    @objc private func windowGeometryChanged() {
+        // Coalesce rapid app-driven moves/resizes and let the inventory signature
+        // skip self-inflicted writes when frames already match the layout.
+        guard geometryCheck == nil else { return }
+
+        geometryCheck = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            self?.geometryCheck = nil
             self?.manager.checkInventory()
         }
     }

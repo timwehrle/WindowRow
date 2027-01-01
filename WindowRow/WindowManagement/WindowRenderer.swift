@@ -128,13 +128,16 @@ struct WindowRenderer {
             }
             frame.origin.y += CGFloat(shifts?.verticalOffset(for: id) ?? 0)
             let latest = scheduler.target(id, pid: pid) ?? placement.frame
-            let positionOnly = animationFrame && !applySizes && transition?.id != id
+            let isParked = frame.intersection(screen.viewport).width <= 1
+            let resolvedSize = placement.resolvedSize(frame.size)
+            let needsInitialSize = !isParked && placement.needsInitialSize(for: resolvedSize, current: latest.size)
+            let positionOnly = isParked || (animationFrame && !applySizes && transition?.id != id && !needsInitialSize)
 
             if positionOnly { frame.size = latest.size }
             guard frame != latest else { continue }
 
             if latest == placement.frame, frame.origin == latest.origin,
-               placement.resolvedSize(frame.size) == latest.size { continue }
+               resolvedSize == latest.size { continue }
 
             let verify = verifyPosition && frame.intersects(screen.viewport)
             let handle = UncheckedAXElement(raw: window)
@@ -158,7 +161,8 @@ struct WindowRenderer {
                         resized = result == .success
                         return result
                     },
-                    setPosition: window.setPosition
+                    setPosition: window.setPosition,
+                    readSize: window.currentSize
                 )
 
                 if resized, error == .success, let size = window.currentSize() {

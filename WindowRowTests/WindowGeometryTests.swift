@@ -192,3 +192,60 @@ import Testing
     #expect(strip.width(of: 3) == 488)
     #expect(strip.leftEdge(at: 2, scrollOffset: strip.scroll) == 1000)
 }
+
+@Test func `growing taller while moving up makes vertical room before resizing`() {
+    var actual = CGRect(x: 200, y: 300, width: 600, height: 400)
+    var placement = WindowPlacement(frame: actual)
+    let tall = CGRect(x: 700, y: 40, width: 700, height: 900)
+    _ = placement.move(
+        to: tall, now: 0,
+        setSize: { size in
+            actual.size.width = size.width
+            actual.size.height = min(size.height, 980 - actual.minY)
+            return .success
+        },
+        setPosition: {
+            actual.origin = $0
+            return .success
+        }
+    )
+    #expect(actual == tall)
+}
+
+@Test func `a size clamped before moving right or across displays is reapplied after moving`() {
+    var actual = CGRect(x: 100, y: 40, width: 500, height: 500)
+    var placement = WindowPlacement(frame: actual)
+    let destination = CGRect(x: 1500, y: 40, width: 1200, height: 900)
+    var sizeWrites = 0
+    let result = placement.move(
+        to: destination, now: 0,
+        setSize: { size in
+            sizeWrites += 1
+            // Simulate a smaller source display clamping width before the move.
+            let maxWidth: CGFloat = actual.minX < 1440 ? 900 : 1440
+            actual.size.width = min(size.width, maxWidth)
+            actual.size.height = size.height
+            return .success
+        },
+        setPosition: {
+            actual.origin = $0
+            return .success
+        },
+        readSize: { actual.size }
+    )
+    #expect(result == .success)
+    #expect(sizeWrites == 2)
+    #expect(actual == destination)
+}
+
+@Test func `initial size check only fires until the target size has been attempted`() {
+    var placement = WindowPlacement(frame: CGRect(x: 0, y: 0, width: 500, height: 500))
+    let desired = CGSize(width: 800, height: 900)
+    #expect(placement.needsInitialSize(for: desired, current: placement.frame.size))
+    _ = placement.move(
+        to: CGRect(origin: .zero, size: desired), now: 0,
+        setSize: { _ in .success }, setPosition: { _ in .success }
+    )
+    placement.observe(CGRect(x: 0, y: 0, width: 798, height: 896))
+    #expect(!placement.needsInitialSize(for: desired, current: placement.frame.size))
+}
