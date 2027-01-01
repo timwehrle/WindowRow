@@ -46,6 +46,11 @@ struct FrameScheduler {
     private var sessions: [pid_t: EnhancedInterfaceSession] = [:]
     private var participating: Set<pid_t> = []
     private let restores = DispatchGroup()
+    private let writes = DispatchGroup()
+
+    var pendingWrites: DispatchGroup? {
+        writes.wait(timeout: .now()) == .success ? nil : writes
+    }
 
     init(suspend: @escaping Suspend = suspendEnhancedInterface) {
         self.suspend = suspend
@@ -143,7 +148,7 @@ struct FrameScheduler {
             active[pid] = moves
             let session = session(for: pid, enhanced: enhancedApplications.contains(pid))
             let queue = session?.queue ?? DispatchQueue.global(qos: .userInteractive)
-            queue.async { [mailbox, suspend] in
+            queue.async(group: writes) { [mailbox, suspend] in
                 guard mailbox.withLock({ $0.generation == generation }) else {
                     mailbox.withLock { $0.results[pid] = [] }
                     return

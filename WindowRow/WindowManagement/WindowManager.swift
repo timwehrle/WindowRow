@@ -25,6 +25,8 @@ final class WindowManager {
     @ObservationIgnored var settlement: Task<Void, Never>?
     @ObservationIgnored var creationRetries: [pid_t: Task<Void, Never>] = [:]
     @ObservationIgnored var desktopChangeSettle: Task<Void, Never>?
+    @ObservationIgnored var recoveryTask: Task<Void, Never>?
+    @ObservationIgnored var terminating = false
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private var missionControlWatchdog: Task<Void, Never>?
     @ObservationIgnored private var focusLookup: Task<Void, Never>?
@@ -117,12 +119,18 @@ final class WindowManager {
             return
         }
 
+        await prepareSession()
+        let authorized = !terminating && state == .starting && authorizeStart()
+        let access = hasAccess
+        guard authorized, access else {
+            state = access ? .paused : .setup
+            return
+        }
+
         scrollEnabled = input.start(
             shortcuts: settings.shortcuts,
             scrollModifier: settings.scrollModifier,
-            onAction: { [weak self] action in
-                self?.perform(action) ?? false
-            },
+            onAction: { [weak self] action in self?.perform(action) ?? false },
             onScroll: { [weak self] point, sample in
                 self?.scroll(at: point, sample: sample) ?? false
             }
@@ -172,6 +180,8 @@ final class WindowManager {
             frameLoop.resetScrolling()
         }
         settings = updated
+
+        updatePersistence(from: previous)
 
         if state == .paused, inputChanged {
             configurePausedShortcutTap()
@@ -642,10 +652,7 @@ extension WindowManager {
         pending = nil
     }
 
-    func pause() { pause(keepToggleShortcut: true) }
-    func shutdown() { pause(keepToggleShortcut: false) }
-
-    private func pause(keepToggleShortcut: Bool) {
+    func pause(keepToggleShortcut: Bool) {
         guard state == .running else { return }
 
         missionControl.stop()

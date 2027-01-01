@@ -3,7 +3,7 @@ import AppKit
 /// Manual overrides persist across Spaces. Learned resize constraints also
 /// survive Space switches, but clear if the viewport or observed size disproves them.
 struct FloatingWindows {
-    private struct Override {
+    struct Override: Codable, Equatable {
         let owner: pid_t
         let rule: Settings.ApplicationRule?
         let floating: Bool
@@ -15,8 +15,12 @@ struct FloatingWindows {
         let kind: WindowPlacement.FloatingConstraint
     }
 
-    private var overrides: [CGWindowID: Override] = [:]
+    private(set) var overrides: [CGWindowID: Override] = [:]
     private var learned: [CGWindowID: Learned] = [:]
+
+    mutating func restore(_ saved: [CGWindowID: Override]) {
+        overrides = saved
+    }
 
     mutating func tiledGroups(
         _ groups: [CGDirectDisplayID: [CGWindowID]],

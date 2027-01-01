@@ -423,3 +423,49 @@ extension Strip {
         scroll = min(end, max(0, target))
     }
 }
+
+extension Strip {
+    struct Snapshot: Codable, Equatable {
+        struct Slot: Codable, Equatable {
+            let id: CGWindowID
+            let width: Settings.ColumnWidth?
+            let previous: Settings.ColumnWidth?
+        }
+
+        let slots: [Slot]
+        let focus: CGWindowID?
+        let scroll: Int
+    }
+
+    var snapshot: Snapshot {
+        Snapshot(slots: slots.map {
+            Snapshot.Slot(id: $0, width: preferences[$0], previous: previousWidths[$0])
+        }, focus: focus, scroll: scroll)
+    }
+
+    /// Only seed user choices. arrange recalculates geometry and reveals the actual focused window.
+    init?(snapshot: Snapshot, matching ids: Set<CGWindowID>) {
+        self.init()
+        var seen = Set<CGWindowID>()
+        for slot in snapshot.slots where ids.contains(slot.id) {
+            guard seen.insert(slot.id).inserted else { return nil }
+
+            slots.append(slot.id)
+            preferences[slot.id] = slot.width?.validated
+            previousWidths[slot.id] = slot.previous?.validated
+        }
+        guard !slots.isEmpty else { return nil }
+
+        focus = snapshot.focus.flatMap { seen.contains($0) ? $0 : nil }
+        scroll = max(0, snapshot.scroll)
+    }
+}
+
+private extension Settings.ColumnWidth {
+    var validated: Self? {
+        switch self {
+        case let .fixed(points): (1 ... 65536).contains(points) ? self : nil
+        case let .preset(percent): (1 ... 100).contains(percent) ? self : nil
+        }
+    }
+}

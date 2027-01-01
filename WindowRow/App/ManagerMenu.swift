@@ -28,9 +28,11 @@ struct ManagerMenu: View {
                     Button("Review Window Access…") { openURL(url) }
                 }
                 Button("Pause Window Row", action: delegate.manager.pause)
+                Button("Restore Window Positions", action: delegate.manager.restorePositions)
             case .paused:
                 Text("Window Management Paused")
                 Button("Resume Window Row", action: delegate.start)
+                Button("Restore Window Positions", action: delegate.manager.restorePositions)
             }
             Divider()
         }

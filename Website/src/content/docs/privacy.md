@@ -25,7 +25,9 @@ I can access customer and order information in Polar, including your name, email
 
 ### Using the app
 
-Window Row arranges windows on your Mac. It stores the trial start date in your macOS Keychain. When you activate a license, the app sends your license key and your Mac's name to Polar. The name identifies the activation and may contain your own name.
+Window Row saves original window positions on your Mac for recovery after an interruption. By default, it also remembers row order, widths and floating choices. These files in `~/Library/Application Support/WindowRow/` use window, display, Space and application identifiers and app launch times. They contain no window titles or document paths and stay on your Mac.
+
+Window Row stores the trial start date in your macOS Keychain. When you activate a license, the app sends your license key and your Mac's name to Polar. The name identifies the activation and may contain your own name.
 
 The Keychain stores the license key, activation ID, activation and validation dates, and any expiry date. The app normally checks the license once a day while running. To validate or deactivate it, Window Row sends Polar the license key and activation ID. Polar also receives your IP address when the app connects. These requests do not include window titles or contents.
 

@@ -82,7 +82,7 @@ struct Settings: Equatable, Sendable {
         }
     }
 
-    enum ColumnWidth: Hashable, Sendable {
+    enum ColumnWidth: Codable, Hashable, Sendable {
         case fixed(Int)
         case preset(Int)
 
@@ -102,7 +102,7 @@ struct Settings: Equatable, Sendable {
         }
     }
 
-    enum ApplicationRule: String, Sendable {
+    enum ApplicationRule: String, Codable, Sendable {
         case float
         case tile
     }
@@ -110,6 +110,8 @@ struct Settings: Equatable, Sendable {
     var applications: [String: ApplicationRule] = [:]
     var focus = Focus()
     var shortcuts = Shortcuts()
+    var rememberLayout = true
+    var restoreOnQuit = true
     var interval = 500
     var padding = 12
     var gap = 12

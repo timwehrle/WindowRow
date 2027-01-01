@@ -37,6 +37,8 @@ extension Settings {
             .joined(separator: "\n")
         return """
         poll_interval_ms = \(interval)
+        remember_layout = \(rememberLayout)
+        restore_on_quit = \(restoreOnQuit)
 
         [layout]
         column_width = \(widthValue)
@@ -162,6 +164,16 @@ extension Settings {
     }
 
     private mutating func set(_ key: String, value: String, error: InvalidSetting) throws {
+        switch key {
+        case "remember_layout":
+            rememberLayout = try Self.parseBool(value, error: error)
+            return
+        case "restore_on_quit":
+            restoreOnQuit = try Self.parseBool(value, error: error)
+            return
+        default: break
+        }
+
         if key == "layout.column_width" {
             columnWidth = try Self.parseColumnWidth(value, error: error)
             return

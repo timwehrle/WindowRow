@@ -7,6 +7,15 @@ import WidthPreview from '../../../components/WidthPreview.astro';
 
 Open the Window Row menu in the menu bar and choose **Settings…**. Changes apply immediately and save automatically.
 
+## General
+
+Both window management options are on by default.
+
+- **Remember layout across restarts** keeps the order, widths, and floating choices for windows that stay open when you restart or update Window Row. Each display and Space has its own row. Closing and reopening another app creates new windows. Turning this option off removes the saved layout.
+- **Restore window positions on quit** returns tiled windows to their original sizes and positions. If you turn it off, Window Row still brings windows with unreachable title bars back on screen.
+
+Choose **Pause Window Row** in the menu bar to bring hidden windows within reach. Choose **Restore Window Positions** to pause and return tiled windows to their original frames. If a display is missing, Window Row fits those windows on an available display. Choose **Resume Window Row** to tile again.
+
 ## Layout
 
 <WidthPreview />
@@ -54,6 +63,8 @@ Choose **Border** to highlight the active window. You can change the border's co
 ## Configuration file
 
 In **General**, click **Open Config…** under **Advanced**. This opens `~/.config/windowrow/config.toml` in a text editor. Save your changes and restart Window Row.
+
+Set `remember_layout` or `restore_on_quit` to `false` above the first section to turn off either option.
 
 Under `[layout]`, choose a default width.
 

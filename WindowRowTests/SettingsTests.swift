@@ -7,6 +7,8 @@ import Testing
     #expect(try Settings.parse(defaults.serialized()) == defaults)
 
     var custom = Settings()
+    custom.rememberLayout = false
+    custom.restoreOnQuit = false
     custom.interval = 250
     custom.padding = 8
     custom.gap = 16
@@ -60,6 +62,8 @@ import Testing
 
 @Test func `invalid settings are rejected`() {
     for invalid in [
+        "remember_layout = 1",
+        "restore_on_quit = yes",
         "poll_interval_ms = 0",
         "layout.gap = -1",
         "layout.fill_single_window = 1",

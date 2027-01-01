@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 import os
 
-struct SpaceKey: Hashable, Sendable {
+struct SpaceKey: Codable, Hashable, Sendable {
     let display: CGDirectDisplayID
     let space: UInt64
 }

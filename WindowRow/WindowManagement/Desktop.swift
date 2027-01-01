@@ -13,7 +13,10 @@ actor Desktop {
     var spaces = DisplaySpaces.empty
     private let inventory = WindowInventoryReader()
     private var recheck = RecheckBackoff()
-    private var floating = FloatingWindows()
+    var floating = FloatingWindows()
+    var session = WindowSession()
+    var sessionLoaded = false
+    var pendingSave: Task<Void, Never>?
     private var existingWindows: Set<CGWindowID> = []
     private var heldWindow: CGWindowID?
     private var lastMove: TimeInterval?
@@ -95,6 +98,7 @@ actor Desktop {
             lastIdleSignature = nil
             renderer.collectFrames()
             _ = focusWindow(id, on: display, key: key, animated: animated)
+            scheduleLayoutSave()
             submitFrames()
         }
         return .focused(Selection(
@@ -165,6 +169,7 @@ actor Desktop {
             return nil
         }
         submitFrames()
+        scheduleLayoutSave()
         return Selection(
             display: display, target: target, presentation: presentation(on: display),
             moving: motionDisplay != nil, ring: focusRing()
@@ -333,6 +338,9 @@ extension Desktop {
         guard renderer.prepareScan() else { return .retry(previous) }
 
         let screens = request.screens
+
+        await recoverDisconnectedDisplays(previous: self.screens, screens: screens)
+
         let start = CACurrentMediaTime()
         defer {
             let elapsed = CACurrentMediaTime() - start
@@ -342,7 +350,7 @@ extension Desktop {
             }
         }
         let displays = Array(screens.keys)
-        guard let currentSpaces = DisplaySpaces.current(for: displays),
+        guard !Task.isCancelled, let currentSpaces = DisplaySpaces.current(for: displays),
               currentSpaces.isComplete(comparedTo: spaces, displays: displays),
               let visible = await inventory.current(on: screens, rules: request.settings.applications),
               !Task.isCancelled, !renderer.busy
@@ -455,6 +463,7 @@ extension Desktop {
             )
         }
         submitFrames()
+        scheduleLayoutSave()
         let target = settleFocus(on: request.scrolled, current: scan.focus.window())
         let activeDisplay = focusedDisplay ?? request.fallback
         let verifyingResize = groups.values.joined().contains { renderer.placements[$0]?.needsSizeCheck == true }
@@ -492,13 +501,7 @@ extension Desktop {
 
         renderer.observe(scan.windows, visible: visible, newlyCreated: newIDs)
         renderer.enhancedApplications = scan.enhancedApplications
-        groups = floating.tiledGroups(
-            scan.groups, visible: visible, rules: visible.applicationRules(request.settings.applications),
-            toggle: request.reason == .toggleFloating ? scan.focus.window() : nil,
-            placements: renderer.placements,
-            screens: request.screens,
-            learnConstraints: !request.reason.isSwitching && switchedDisplays.isEmpty
-        )
+        groups = captureGroups(scan, visible: visible, request: request, switched: !switchedDisplays.isEmpty)
         let candidate = scan.focus.window(fallback: focusedWindow)
         let focused: CGWindowID? = candidate.flatMap { id in
             guard let frontmost = request.frontmost, visible.owners[id] == frontmost,
@@ -563,7 +566,7 @@ private extension Desktop {
         let previousScroll = strips[key]?.order.isEmpty == false ? strips[key]?.scroll : nil
         let previousOffsets = animated && !mode.switched && mode.preset == nil && mode.resize == nil
             ? stripOffsets(for: display, key: key) : [:]
-        let visible = orderedWindows(for: display, key: key)
+        let visible = orderedWindows(groups[display] ?? [], key: key)
         let target = mode.moving.flatMap { id in renderer.placements[id].map { (id, Int($0.frame.midX - area.minX)) } }
         let strip = strips[key, default: Strip()].arrange(
             visible,
@@ -625,17 +628,6 @@ private extension Desktop {
         return Dictionary(uniqueKeysWithValues: strip.order.enumerated().map { index, id in
             (id, strip.leftEdge(at: index, scrollOffset: 0) + (activeShifts?.offset(for: id) ?? 0))
         })
-    }
-
-    func orderedWindows(for display: CGDirectDisplayID, key: SpaceKey) -> [CGWindowID] {
-        let visible = groups[display] ?? []
-        guard strips[key]?.order.isEmpty != false else { return visible }
-
-        return visible.sorted { first, second in
-            let left = renderer.placements[first]?.frame.minX ?? 0
-            let right = renderer.placements[second]?.frame.minX ?? 0
-            return left == right ? first < second : left < right
-        }
     }
 
     func render(

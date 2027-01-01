@@ -20,6 +20,7 @@ struct WindowRenderer {
     var recovery = WindowRecovery()
     private var scheduler = FrameScheduler()
 
+    var pendingWrites: DispatchGroup? { scheduler.pendingWrites }
     var busy: Bool { scheduler.busy }
 
     func isMoving(_ id: CGWindowID) -> Bool {

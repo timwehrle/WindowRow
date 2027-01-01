@@ -82,3 +82,27 @@ func `unresponsive apps get at most one extra probe`(managed: Bool) {
     }
     #expect(attempts == (managed ? 2 : 1))
 }
+
+@Test func `restoration waits for ordinary writes already inside Accessibility`() async throws {
+    let entered = OSAllocatedUnfairLock(initialState: false)
+    let release = DispatchSemaphore(value: 0)
+    defer { release.signal() }
+    var scheduler = FrameScheduler()
+    scheduler.enqueue(FrameMove(id: 1, pid: 40, frame: target) { _, _ in
+        entered.withLock { $0 = true }
+        return release.wait(timeout: .now() + 2) == .success ? .success : .cannotComplete
+    })
+    scheduler.submit(placements: [1: .init(frame: initial)])
+    let deadline = ContinuousClock.now + .seconds(1)
+    while !entered.withLock({ $0 }), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(1))
+    }
+    try #require(entered.withLock { $0 })
+    scheduler.discardPending()
+    let writes = try #require(scheduler.pendingWrites)
+    release.signal()
+    await withCheckedContinuation { continuation in
+        writes.notify(queue: .global()) { continuation.resume() }
+    }
+    #expect(scheduler.collect().first?.first?.error == .success)
+}

@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         license.onAccessLost = { [weak self] in
             guard let self else { return }
 
-            manager.pause()
+            manager.restorePositions()
             showTrialExpired()
         }
         license.onAccessGranted = { [weak self] in
@@ -179,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         accessCheck?.cancel()
         Task {
             await manager.start()
+            guard !manager.terminating else { return }
 
             if manager.state == .running {
                 setupWindow?.close()
@@ -186,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 license.recordAccessibilitySetupCompleted()
             } else if !license.allowsWindowManagement {
                 showTrialExpired()
-            } else {
+            } else if manager.state != .paused {
                 showSetup()
             }
         }
@@ -259,9 +260,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        manager.shutdown()
         Task {
-            await manager.desktop.finishMotion(cancelled: true)
+            await manager.finishShutdown()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

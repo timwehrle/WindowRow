@@ -16,6 +16,11 @@ struct GeneralSettingsView: View {
                 Toggle("Launch at login", isOn: $launchAtLogin)
             }
 
+            Section("Window Management") {
+                Toggle("Remember layout across restarts", isOn: $draft.rememberLayout)
+                Toggle("Restore window positions on quit", isOn: $draft.restoreOnQuit)
+            }
+
             Section("Advanced") {
                 LabeledContent("Configuration file") {
                     Text(displayPath)
@@ -59,7 +64,7 @@ struct GeneralSettingsView: View {
             Button("Reset to Defaults", role: .destructive, action: onResetDefaults)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This resets layout, appearance, scrolling, application rules, shortcuts, and advanced configuration.")
+            Text("This resets all preferences, including application rules, shortcuts, and advanced configuration.")
         }
     }
 

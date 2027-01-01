@@ -16,6 +16,25 @@ import Testing
 }
 
 @MainActor
+@Test(arguments: [true, false])
+func `startup interrupted by license loss only requests setup without Accessibility`(access: Bool) async {
+    var trusted = true
+    let manager = WindowManager(
+        trusted: { trusted },
+        refresh: { _ in Issue.record("Interrupted startup requested layout") }
+    )
+    manager.authorizeStart = { [weak manager] in
+        guard manager?.state == .starting else { return true }
+
+        trusted = access
+        return false
+    }
+
+    await manager.start()
+    #expect(manager.state == (access ? .paused : .setup))
+}
+
+@MainActor
 @Test func `pause resume and permission loss`() async throws {
     var allowed = true
     var requests: [Double] = []

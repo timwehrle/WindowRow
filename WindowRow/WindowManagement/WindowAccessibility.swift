@@ -95,9 +95,10 @@ extension AXUIElement {
         return (value as! AXUIElement)
     }
 
-    func windowID() throws(AXTimeout) -> CGWindowID? {
+    /// The timeout stays on this window for subsequent attribute reads and writes.
+    func windowID(timeout: Float = 0.1) throws(AXTimeout) -> CGWindowID? {
         var id: CGWindowID = 0
-        AXUIElementSetMessagingTimeout(self, 0.1)
+        AXUIElementSetMessagingTimeout(self, timeout)
         return try succeeded(_AXUIElementGetWindow(self, &id)) ? id : nil
     }
 

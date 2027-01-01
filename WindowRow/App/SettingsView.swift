@@ -83,7 +83,7 @@ struct SettingsView: View {
         switch selectedTab {
         case .applications: 490
         case .focus: 390
-        case .general: 270
+        case .general: 390
         case .layout: 640
         case .license: 390
         case .shortcuts: 540
