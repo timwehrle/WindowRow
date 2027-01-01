@@ -9,13 +9,23 @@ Window Row arranges windows side by side in a horizontal row. When the row exten
 
 ## Set up Window Row
 
-Window Row requires macOS 15 or later.
+Window Row requires macOS 15 or later. Open Window Row and click **Open System Settings**. Window Row needs permission to move, resize, and focus windows in other apps.
 
-1. Open Window Row and click **Open Accessibility Settings**.
-2. In **System Settings → Privacy & Security → Accessibility**, turn on **Window Row**.
-3. Open two windows on the same desktop. Window Row arranges them automatically.
+### macOS 27.3 and later
 
-If Window Row keeps waiting for access, remove its old entry with the minus button. Click **Show Window Row in Finder**, drag that copy into the Accessibility list, and enable it.
+1. In **Privacy & Security → System & App Protection Override**, click **+** below the list.
+2. Select **Window Row** under **Recently Requested**. If it’s missing, follow the steps below.
+3. Select **Choose Apps** to allow specific apps. Only approved apps can be arranged, and global shortcuts or scrolling may be unavailable. To manage windows across all apps, **Override System Protections** grants full control of your Mac. [Review what this allows](https://support.apple.com/en-us/149699) before confirming.
+
+### Earlier versions
+
+In **Privacy & Security**, open **Device Control and Data Access** on macOS 27.0–27.2 or **Accessibility** on macOS 26 and earlier. Turn on **Window Row** and confirm when prompted.
+
+### Can’t find Window Row?
+
+In the setup window, expand **Can’t find Window Row?** and click **Copy App Path**. In System Settings, click **+** and select **Choose App…** if a menu appears. In the file picker, press **Shift-Command-G**, paste the path, press Return, then click **Open**.
+
+Window Row starts automatically when macOS reports access. Open two windows in approved apps on the same desktop to try it. To change permissions later, choose **Review Window Access…** from the Window Row menu.
 
 ## Try it out
 

@@ -149,7 +149,7 @@ struct LicenseSettingsView: View {
                 .foregroundStyle(.secondary)
 
         case .checking:
-            Label("Your 14-day trial begins once Accessibility is enabled", systemImage: "clock")
+            Label("Your 14-day trial begins when window setup is complete", systemImage: "clock")
                 .foregroundStyle(.secondary)
 
         case .expired:

@@ -4,7 +4,10 @@ struct SetupView: View {
     let manager: WindowManager
     let start: () -> Void
     @State private var requested = false
+    @State private var copied = false
     @Environment(\.openURL) private var openURL
+
+    private let setup = WindowAccessSetup.current
 
     var body: some View {
         VStack(spacing: 16) {
@@ -22,54 +25,84 @@ struct SetupView: View {
             } else if manager.state == .starting {
                 ProgressView("Arranging windows…")
             } else {
-                Text("Arrange your windows").font(.title2.bold())
-                Text(
-                    """
-                    Enable Window Row in Accessibility to start arranging windows automatically. \
-                    Hold Option and scroll to slide windows. Drag a title bar to reorder them.
-                    """
-                )
-                Button("Open Accessibility Settings", action: openSettings)
+                Text("Let Window Row arrange your windows").font(.title2.bold())
+                Text("Window Row needs permission to move, resize, and focus windows in other apps.")
+                instructions
+                Button("Open System Settings", action: openSettings)
                     .keyboardShortcut(.defaultAction)
                 if requested {
-                    Label("Waiting for Accessibility access…", systemImage: "clock")
-                        .font(.callout)
+                    Label("Waiting for permission…", systemImage: "clock")
                         .foregroundStyle(.secondary)
-                    Text(
-                        """
-                        Already enabled? Remove the old Window Row entry with the minus button, \
-                        then drag this copy from Finder into Accessibility and enable it.
-                        """
-                    )
-                    .font(.callout)
-                    Button("Show Window Row in Finder", action: revealApp)
-                        .buttonStyle(.link)
+                        .font(.callout)
                 }
+                missingAppHelp
             }
         }
         .multilineTextAlignment(.center)
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
         .padding(28)
-        .frame(width: 390)
+        .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func revealApp() {
-        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+    private var instructions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Privacy & Security → **\(setup.pane)**")
+            if setup == .protectionOverride {
+                Text("1. Click **+** and select **Window Row** under **Recently Requested**.")
+                Text("2. Select **Choose Apps** to limit access to specific apps.")
+                Text(
+                    """
+                    For all apps, **Override System Protections** grants full control of your Mac. \
+                    Review the warnings before you allow it.
+                    """
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            } else {
+                Text("Turn on **Window Row** and confirm when prompted.")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
+    }
+
+    private var missingAppHelp: some View {
+        DisclosureGroup("Can’t find Window Row?") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(
+                    setup == .protectionOverride
+                        ? "Copy the app path, then click + and select Choose App…"
+                        : "Copy the app path, then click + below the list."
+                )
+                Text("In the file picker, press ⇧⌘G, paste the path, press Return, then click Open.")
+                HStack {
+                    Button(copied ? "Path Copied" : "Copy App Path") {
+                        copied = WindowAccessSetup.copyAppPath(to: .general)
+                    }
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+            }
+            .padding(.top, 6)
+        }
+        .multilineTextAlignment(.leading)
+        .font(.callout)
     }
 
     private func openSettings() {
         if !requested {
             requested = true
+            // On macOS 27.3 this can add us to Recently Requested without
+            // showing an alert. Open the pane even if there is no prompt.
             let prompt = accessibilityPromptKey() as String
             _ = AXIsProcessTrustedWithOptions([prompt: true] as CFDictionary)
         }
 
-        if let url = URL(
-            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-        ) {
-            openURL(url)
-        }
+        if let url = WindowAccessSetup.settingsURL { openURL(url) }
     }
 }

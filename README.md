@@ -35,7 +35,7 @@ Hold <kbd>Option</kbd> and scroll from your photos to your notes. Scroll back an
 Window Row requires macOS 15 or later. The first public release is in development.
 
 1. Open [WindowRow.xcodeproj](WindowRow.xcodeproj) in Xcode and run the WindowRow scheme.
-2. Grant Accessibility access when prompted so Window Row can move and resize your windows.
+2. Click **Open System Settings** and follow the [setup guide](https://windowrow.com/docs/). On macOS 27.3 or later, click **+** in **System & App Protection Override** and look under **Recently Requested**.
 3. Open two windows on the same desktop. Window Row arranges them side by side.
 
 The [license](LICENSE) allows personal, non-commercial builds. Official signed releases and updates are licensed separately.

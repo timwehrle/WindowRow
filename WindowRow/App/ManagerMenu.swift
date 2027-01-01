@@ -21,7 +21,11 @@ struct ManagerMenu: View {
                 }
 
                 if !delegate.manager.scrollEnabled {
-                    Text("Shortcuts unavailable — check Accessibility and resume")
+                    Text("Shortcuts unavailable. Review access, then pause and resume.")
+                }
+
+                if let url = WindowAccessSetup.settingsURL {
+                    Button("Review Window Access…") { openURL(url) }
                 }
                 Button("Pause Window Row", action: delegate.manager.pause)
             case .paused:

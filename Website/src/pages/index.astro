@@ -34,7 +34,7 @@ const structuredData = {
 			description,
 			applicationCategory: 'UtilitiesApplication',
 			operatingSystem: 'macOS 15 or later',
-			permissions: 'Accessibility access',
+			permissions: 'permission to control other apps',
 			image: new URL('/window-row.png', Astro.site)
 		}
 	]
@@ -273,7 +273,8 @@ const shortcuts = [
 							? 'Try Window Row free for 14 days.'
 							: 'The first public release is in development.'}
 						<br />
-						Window Row requires macOS 15 or later and Accessibility access.
+						Window Row requires macOS 15 or later and permission to control
+						other apps.
 					</p>
 					{download && (
 						<p class="mb-3.5">
