@@ -115,9 +115,20 @@ jobs:
   website:
     needs: publish
     if: "!contains(inputs.version, '-beta.')"
-    uses: ./.github/workflows/deploy-website.yml
-    with:
-      release: ${{ inputs.version }}
+    environment: website-production
+    concurrency: website-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/deploy-website
+        with:
+          ssh_key: ${{ secrets.WEBSITE_DEPLOY_SSH_PRIVATE_KEY }}
+          host_key: ${{ secrets.DEPLOY_HOST_KEY }}
+          target: ${{ secrets.DEPLOY_TARGET }}
+          release: ${{ inputs.version }}
 
   homebrew:
     needs: [package, publish]

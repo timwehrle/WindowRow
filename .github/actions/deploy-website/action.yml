@@ -1,0 +1,95 @@
+name: Deploy Window Row website
+description: Build the site and optionally publish the latest stable Sparkle feed
+inputs:
+  release:
+    description: Stable version to publish alongside the website
+    required: false
+    default: ''
+  ssh_key:
+    description: Website deployment private key
+    required: true
+  host_key:
+    description: Pinned SSH known_hosts entry
+    required: true
+  target:
+    description: SSH destination
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '26'
+
+    - uses: pnpm/action-setup@v6
+      with:
+        version: 12.31.0
+        package_json_file: Website/package.json
+        cache: true
+        cache_dependency_path: Website/pnpm-lock.yaml
+
+    - shell: bash
+      working-directory: Website
+      run: pnpm install --frozen-lockfile
+
+    - name: Include only published stable releases
+      shell: bash
+      working-directory: Website
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -eo pipefail
+        versions=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+          --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' |
+          sed 's/^v//' | sort -Vr | paste -sd, -)
+        if [[ -n "$versions" ]]; then
+          [[ "$versions" =~ ^[0-9]+\.[0-9]+\.[0-9]+(,[0-9]+\.[0-9]+\.[0-9]+)*$ ]]
+        fi
+        echo "RELEASE_VERSIONS=$versions" >> "$GITHUB_ENV"
+
+    - name: Fetch the stable release feed separately from the site
+      shell: bash
+      working-directory: Website
+      if: inputs.release
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.release }}
+      run: |
+        test "${RELEASE_VERSIONS%%,*}" = "$VERSION"
+        gh release download "v$VERSION" --pattern appcast.xml --dir "$RUNNER_TEMP"
+
+    - shell: bash
+      working-directory: Website
+      run: pnpm build
+
+    - name: Package static files
+      shell: bash
+      working-directory: Website/dist
+      run: zip -qr "$RUNNER_TEMP/site.zip" .
+
+    - name: Publish to windowrow.com
+      shell: bash
+      working-directory: Website
+      env:
+        SSH_KEY: ${{ inputs.ssh_key }}
+        HOST_KEY: ${{ inputs.host_key }}
+        TARGET: ${{ inputs.target }}
+        RELEASE: ${{ inputs.release }}
+      run: |
+        : "${SSH_KEY:?Missing WEBSITE_DEPLOY_SSH_PRIVATE_KEY in website-production}"
+        : "${HOST_KEY:?Missing DEPLOY_HOST_KEY in website-production}"
+        : "${TARGET:?Missing DEPLOY_TARGET in website-production}"
+        umask 077
+        key="$RUNNER_TEMP/website-key"
+        trap 'rm -f "$key"' EXIT
+        printf '%s\n' "$SSH_KEY" > "$key"
+        printf '%s\n' "$HOST_KEY" > "$RUNNER_TEMP/known_hosts"
+        remote=(ssh -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=yes
+          -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" -o ConnectTimeout=15 "$TARGET")
+        "${remote[@]}" publish < "$RUNNER_TEMP/site.zip"
+        if [[ -n "$RELEASE" ]]; then
+          "${remote[@]}" publish-appcast < "$RUNNER_TEMP/appcast.xml"
+          curl --fail --silent --show-error --retry 3 https://windowrow.com/appcast.xml |
+            cmp - "$RUNNER_TEMP/appcast.xml"
+        fi
