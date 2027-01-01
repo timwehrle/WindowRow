@@ -26,12 +26,12 @@ xcodebuild archive -scheme WindowRow -destination 'generic/platform=macOS' \
 xcodebuild -exportArchive -archivePath "$archive" -exportPath .build/export \
     -exportOptionsPlist Scripts/release/ExportOptions.plist
 
-app=.build/export/WindowRow.app
+app=".build/export/Window Row.app"
 requirement='anchor apple generic and certificate leaf[subject.OU] = "9C2C8XK2UW"'
 requirement+=' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 codesign --verify --deep --strict -R="$requirement" "$app"
-lipo "$app/Contents/MacOS/WindowRow" -verify_arch arm64
-lipo "$app/Contents/MacOS/WindowRow" -verify_arch x86_64
+lipo "$app/Contents/MacOS/Window Row" -verify_arch arm64
+lipo "$app/Contents/MacOS/Window Row" -verify_arch x86_64
 plist="$app/Contents/Info.plist"
 test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "${VERSION%%-*}"
 test "$(plutil -extract CFBundleVersion raw "$plist")" = "$GITHUB_RUN_NUMBER"

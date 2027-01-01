@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-app=.build/export/WindowRow.app
+app=".build/export/Window Row.app"
 dmg=".build/dist/WindowRow-$VERSION.dmg"
 key="$RUNNER_TEMP/windowrow.p8"
 trap 'rm -f "$key"' EXIT

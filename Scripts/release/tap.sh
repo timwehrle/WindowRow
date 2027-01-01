@@ -16,7 +16,7 @@ cask "windowrow" do
   auto_updates true
   depends_on macos: ">= :sequoia"
 
-  app "WindowRow.app"
+  app "Window Row.app"
 end
 RUBY
 

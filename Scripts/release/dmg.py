@@ -46,7 +46,7 @@ with DSStore.open(str(volume / ".DS_Store"), "w+") as store:
         "textSize": 13.0,
     }
     root["pBBk"] = Bookmark.for_file(background)
-    store["WindowRow.app"]["Iloc"] = (198, 222)
+    store["Window Row.app"]["Iloc"] = (198, 222)
     store["Applications"]["Iloc"] = (442, 222)
 
 

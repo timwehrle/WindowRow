@@ -88,7 +88,7 @@
       "kind": "group",
       "name": "Products",
       "children": [
-        { "path": "<PRODUCTS>/WindowRow.app", "id": "D1DC785C30E125CC00EFF9F5", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/Window Row.app", "id": "D1DC785C30E125CC00EFF9F5", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/WindowRowTests.xctest", "id": "D1DC786930E125CD00EFF9F5", "type": "wrapper.cfbundle", "index": false },
       ],
     },
@@ -97,7 +97,7 @@
     {
       "name": "WindowRow",
       "id": "D1DC785B30E125CC00EFF9F5",
-      "product": "Products/WindowRow.app",
+      "product": "Products/Window Row.app",
       "product-type": "application",
       "build-phases": [
         "compile-sources",
@@ -135,7 +135,8 @@
         "MACOSX_DEPLOYMENT_TARGET": "15.0",
         "MARKETING_VERSION": "0.1.0",
         "PRODUCT_BUNDLE_IDENTIFIER": "timwehrle.WindowRow",
-        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "PRODUCT_MODULE_NAME": "$(TARGET_NAME)",
+        "PRODUCT_NAME": "Window Row",
         "REGISTER_APP_GROUPS": "YES",
         "STRING_CATALOG_GENERATE_SYMBOLS": "YES",
         "SWIFT_APPROACHABLE_CONCURRENCY": "YES",

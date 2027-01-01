@@ -9,14 +9,14 @@ cd "$work"
 ln -s "$root/DerivedData" DerivedData
 ln -s "$root/Scripts" Scripts
 mkdir -p .build/dist/updates Website/src/releases
-app=WindowRow.app
+app="Window Row.app"
 # CI builds unsigned frameworks. Use a minimal test bundle so a stale nested
 # framework signature cannot invalidate the disposable app's ad hoc signature.
 source_app="${1:?Expected absolute path to a built app}"
 mkdir -p "$app/Contents/MacOS"
 plist="$app/Contents/Info.plist"
 cp "$source_app/Contents/Info.plist" "$plist"
-cp "$source_app/Contents/MacOS/WindowRow" "$app/Contents/MacOS/"
+cp "$source_app/Contents/MacOS/Window Row" "$app/Contents/MacOS/"
 export VERSION=1.2.3 GITHUB_RUN_NUMBER=42
 printf '### Fixed\n\n- Scrolling & **focus** in two windows.\n' > Website/src/releases/1.2.3.md
 swift - > test-public <<'SWIFT'

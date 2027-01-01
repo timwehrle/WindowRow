@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-app="${1:?Expected WindowRow.app path}"
+app="${1:?Expected Window Row.app path}"
 output="${2:?Expected DMG path}"
 tools=.build/finder
 if [[ ! -x "$tools/bin/python" ]]; then
@@ -21,7 +21,7 @@ trap cleanup EXIT
 
 diskutil image create blank --volumeName "Window Row" --size 128M "$work/source.dmg"
 diskutil image attach --nobrowse --mountPoint "$volume" "$work/source.dmg"
-ditto "$app" "$volume/WindowRow.app"
+ditto "$app" "$volume/Window Row.app"
 ln -s /Applications "$volume/Applications"
 swift Scripts/release/background.swift "$volume/.background.tiff"
 "$tools/bin/python" Scripts/release/dmg.py "$volume"
@@ -29,7 +29,7 @@ diskutil eject "$volume"
 
 diskutil image create from --format UDZO "$work/source.dmg" "$work/installer.dmg"
 diskutil image attach --readOnly --nobrowse --mountPoint "$volume" "$work/installer.dmg"
-codesign --verify --deep --strict "$volume/WindowRow.app"
+codesign --verify --deep --strict "$volume/Window Row.app"
 test "$(readlink "$volume/Applications")" = /Applications
 test -s "$volume/.DS_Store"
 test -s "$volume/.background.tiff"

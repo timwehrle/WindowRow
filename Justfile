@@ -10,7 +10,7 @@ build:
 
 # Build and open the Debug app.
 run: build
-    open DerivedData/Build/Products/Debug/WindowRow.app
+    open "DerivedData/Build/Products/Debug/Window Row.app"
 
 # Run the macOS test suite without code signing.
 test:
@@ -46,12 +46,12 @@ distribution:
 
 # Test Sparkle and the appcast publisher using a disposable signing key.
 test-release: build
-    Scripts/release/test.sh "$PWD/DerivedData/Build/Products/Debug/WindowRow.app"
+    Scripts/release/test.sh "$PWD/DerivedData/Build/Products/Debug/Window Row.app"
 
 
 # Build the installer locally without submitting or publishing anything.
 dmg-preview: distribution
-    Scripts/release/dmg.sh .build/WindowRow-Distribution.xcarchive/Products/Applications/WindowRow.app .build/WindowRow-preview.dmg
+    Scripts/release/dmg.sh ".build/WindowRow-Distribution.xcarchive/Products/Applications/Window Row.app" .build/WindowRow-preview.dmg
 
 # Run the full signing and notarization check on GitHub without publishing.
 release-check version="0.1.0":
