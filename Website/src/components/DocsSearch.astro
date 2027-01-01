@@ -1,0 +1,62 @@
+---
+import Search from '@astrojs/starlight/components/Search.astro';
+import { Download } from '@lucide/astro';
+import { download } from '../release';
+---
+
+<div>
+	<Search />
+	{download && (
+		<a
+			href={download}
+			aria-label="Download Window Row for Mac"
+		>
+			<Download
+				size={16}
+				aria-hidden="true"
+			/>
+			<span>Download</span>
+		</a>
+	)}
+</div>
+
+<style>
+	div {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		width: 100%;
+	}
+	a {
+		display: flex;
+		align-items: center;
+		flex-shrink: 0;
+		gap: 0.4rem;
+		margin-inline-start: auto;
+		padding: 0.45rem 0.9rem;
+		border-radius: 999px;
+		background: #076bdc;
+		color: white;
+		font-size: 0.875rem;
+		font-weight: 600;
+		text-decoration: none;
+	}
+
+	a:hover {
+		background: #005fc8;
+	}
+
+	@media (max-width: 26rem) {
+		div {
+			gap: 0.75rem;
+		}
+
+		a {
+			padding: 0.6rem;
+		}
+
+		span {
+			display: none;
+		}
+	}
+</style>

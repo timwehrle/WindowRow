@@ -1,0 +1,146 @@
+<fieldset>
+	<legend>Preview window width</legend>
+	<div class="choices">
+		{[33, 50, 66, 100].map((width) => (
+			<label>
+				<input
+					type="radio"
+					name="width"
+					value={width}
+					checked={width === 50}
+				/>
+				{width}%
+			</label>
+		))}
+	</div>
+	<div
+		class="row"
+		aria-hidden="true"
+	>
+		<span></span>
+		<span></span>
+		<span></span>
+	</div>
+</fieldset>
+
+<style>
+	:where(fieldset) :where(div, label, input, span) {
+		margin: 0;
+	}
+
+	fieldset {
+		min-width: 0;
+		margin: 1rem 0;
+		padding: 0;
+		border: 0;
+	}
+
+	legend {
+		float: left;
+		padding: 0;
+		line-height: 2rem;
+		font-size: 0.94rem;
+		font-weight: 500;
+		color: var(--sl-color-white);
+	}
+
+	.choices {
+		display: flex;
+		margin-left: auto;
+		width: min(100%, 16rem);
+		padding: 3px;
+		border-radius: 10px;
+		background: var(--sl-color-hairline-shade);
+	}
+
+	label {
+		position: relative;
+		flex: 1;
+		text-align: center;
+		font-size: 0.86rem;
+		font-weight: 500;
+		line-height: 1.8rem;
+		border-radius: 7px;
+	}
+
+	input {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		opacity: 0;
+		cursor: pointer;
+	}
+
+	label:has(:checked) {
+		background: var(--sl-color-bg);
+		color: var(--sl-color-text-accent);
+		box-shadow: 0 1px 4px #0002;
+	}
+
+	label:has(:focus-visible) {
+		outline: 2px solid var(--sl-color-accent);
+	}
+
+	.row {
+		--fraction: 0.5;
+		--gap: 10px;
+		display: flex;
+		overflow: hidden;
+		gap: var(--gap);
+		height: clamp(6rem, 17vw, 9rem);
+		margin-top: 0.75rem;
+		padding: var(--gap);
+		border-radius: 14px;
+		background: linear-gradient(150deg, var(--sl-color-accent-low), #528aff75);
+	}
+
+	.choices:has([value='33']:checked) + .row {
+		--fraction: calc(1 / 3);
+	}
+	.choices:has([value='66']:checked) + .row {
+		--fraction: calc(2 / 3);
+	}
+	.choices:has([value='100']:checked) + .row {
+		--fraction: 1;
+	}
+
+	span {
+		flex: 0 0 calc((100% + var(--gap)) * var(--fraction) - var(--gap));
+		background: var(--sl-color-bg);
+		border-radius: 8px;
+		box-shadow: 0 2px 6px #14387324;
+	}
+
+	span:first-child {
+		outline: 2px solid var(--sl-color-accent);
+	}
+
+	span::before {
+		content: '';
+		display: block;
+		margin: 9px;
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: #ff6058;
+		box-shadow:
+			10px 0 #ffbd44,
+			20px 0 #27c840;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		span {
+			transition: flex-basis 180ms ease-out;
+		}
+	}
+
+	@media (max-width: 32rem) {
+		legend {
+			float: none;
+		}
+		.choices {
+			width: 100%;
+		}
+	}
+</style>

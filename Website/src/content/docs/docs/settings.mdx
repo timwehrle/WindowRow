@@ -3,20 +3,43 @@ title: Settings
 description: Customize tiling, scrolling, the focus ring, and how Window Row handles individual apps.
 ---
 
+import WidthPreview from '../../../components/WidthPreview.astro';
+
 Open the Window Row menu in the menu bar and choose **Settings…**. Changes apply immediately and save automatically.
 
 ## Layout
 
-- Set **Default width** to **50%** for two windows side by side or **33%** for three. The preview updates as you change the width, gap, or screen padding.
-- **Width presets** are the sizes you cycle through with the [width shortcuts](/docs/shortcuts/). Any size you add also appears under **Default width**.
-- Turn on **Expand single window** to fill the available space when only one tiled window is visible.
-- **Scroll modifier** lets you choose which key to hold while scrolling. Turn on **Free scrolling** to move smoothly along the row. Leave it off to move one window at a time.
+<WidthPreview />
+
+<dl class="preferences">
+	<dt>Default width</dt>
+	<dd>
+		Choose 50% for two windows side by side or 33% for three. Adjust the gap and
+		screen padding in **Spacing**.
+	</dd>
+	<dt>Width presets</dt>
+	<dd>
+		Choose the sizes to cycle through with the [width
+		shortcuts](/docs/shortcuts/). Each preset also appears under **Default
+		width**.
+	</dd>
+	<dt>Expand single window</dt>
+	<dd>
+		Let a lone window fill the available width. When another window joins the
+		row, the first returns to its previous width.
+	</dd>
+	<dt>Scroll modifier</dt>
+	<dd>
+		Choose which key to hold while scrolling. Turn on **Free scrolling** to move
+		smoothly along the row. Leave it off to move one window at a time.
+	</dd>
+</dl>
 
 ## Applications
 
-If the app isn’t listed, click **Add Application…** and select it. You can do this even when the app is closed.
+If the app isn't listed, click **Add Application…** and select it. You can do this even when the app is closed.
 
-Choose how Window Row handles the app’s windows.
+Choose how Window Row handles the app's windows.
 
 - **Automatic** lets Window Row decide.
 - **Always Float** keeps windows outside the row so you can move them freely.
@@ -26,7 +49,7 @@ To float just one window, focus it and press <kbd>Option</kbd>&nbsp;<kbd>F</kbd>
 
 ## Appearance
 
-Choose **Border** to highlight the active window. You can change the border’s color, width, and opacity. It follows the window’s corners automatically. Choose **Native** to use the app’s own highlight.
+Choose **Border** to highlight the active window. You can change the border's color, width, and opacity. It follows the window's corners automatically. Choose **Native** to use the app's own highlight.
 
 ## Configuration file
 

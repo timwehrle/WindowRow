@@ -16,6 +16,7 @@ export default defineConfig({
 			head: [{ tag: 'link', attrs: { rel: 'sitemap', href: '/sitemap.xml' } }],
 			components: {
 				Head: './src/components/DocsHead.astro',
+				Search: './src/components/DocsSearch.astro',
 				Footer: './src/components/Footer.astro'
 			},
 			tableOfContents: false,

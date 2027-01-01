@@ -6,13 +6,16 @@ import Footer from '../components/Footer.astro';
 import { Image } from 'astro:assets';
 import { ChevronRight } from '@lucide/astro';
 import appIcon from '../assets/window-row-light.png';
+import { download, version } from '../release';
 import '../styles/home.css';
 
-const version = import.meta.env.RELEASE_VERSIONS?.split(',')[0];
+// The hosted Polar checkout price must also change when 1.0 ships.
+const launchPricing = version?.startsWith('0.');
+const regularPrice = '€24.99';
+const price = launchPricing ? '€19.99' : regularPrice;
 
-const download =
-	version &&
-	`https://github.com/timwehrle/WindowRow/releases/download/v${version}/WindowRow-${version}.dmg`;
+const primaryButton =
+	'mx-auto mt-7 flex w-fit items-center gap-1.5 rounded-full bg-[#076bdc] px-6 py-3 text-[17px] font-semibold text-white no-underline shadow-sm hover:bg-[#005fc8] hover:text-white active:scale-98';
 
 const title = 'Window Row - A scrolling window manager for Mac';
 
@@ -149,16 +152,31 @@ const shortcuts = [
 					<br class="max-md:hidden" />
 					When you reach the edge of your screen, the row keeps going.
 				</p>
-				<a
-					href={download || '/docs/'}
-					class="mx-auto mt-7 mb-[clamp(42px,4vw,60px)] flex w-fit items-center gap-1.5 rounded-full bg-[#076bdc] px-6 py-3 text-[17px] font-semibold text-white no-underline shadow-sm hover:bg-[#005fc8] hover:text-white active:scale-98"
-				>
-					{download ? 'Download for Mac' : 'Read the guide'}{' '}
-					<ChevronRight
-						size={18}
-						stroke-width={2.5}
-					/>
-				</a>
+				<div class="mb-[clamp(42px,4vw,60px)]">
+					<a
+						href={download || '/docs/'}
+						class={primaryButton}
+					>
+						{download ? 'Download for Mac' : 'Read the guide'}{' '}
+						<ChevronRight
+							size={18}
+							stroke-width={2.5}
+						/>
+					</a>
+					{download && (
+						<p class="mt-2 text-sm">
+							14-day free trial · macOS 15+
+							<a
+								href="#pricing"
+								class="mx-auto mt-1 block w-fit"
+							>
+								{launchPricing
+									? `${price} launch price`
+									: `${price} one-time purchase`}
+							</a>
+						</p>
+					)}
+				</div>
 				<Desktop />
 			</section>
 			<div class="my-[clamp(60px,8vw,110px)] grid grid-cols-1 gap-[clamp(60px,8vw,110px)] text-lg wrap-anywhere">
@@ -244,8 +262,8 @@ const shortcuts = [
 						<h3>Put your window in focus.</h3>
 						<p>
 							Pick a color for the{' '}
-							<a href="/docs/settings/#focus-ring">focus ring</a> around your
-							active window. Or choose <strong>Native</strong> to use each app’s
+							<a href="/docs/settings/#appearance">focus ring</a> around your
+							active window. Or choose <strong>Native</strong> to use each app's
 							own indicator.
 						</p>
 					</section>
@@ -258,7 +276,89 @@ const shortcuts = [
 						</p>
 					</section>
 				</div>
-				<section class="text-center">
+				<section
+					id="faq"
+					class="mx-auto w-full max-w-175"
+				>
+					<h2 class="mb-6">Frequently asked questions</h2>
+					<details>
+						<summary>Which Macs can run Window Row?</summary>
+						<p>
+							Window Row requires macOS 15 or later. Some apps limit how small
+							or large their windows can be. You can{' '}
+							<a href="/docs/settings/#applications">
+								keep those apps outside the row
+							</a>
+							.
+						</p>
+					</details>
+					<details>
+						<summary>Does it work with multiple displays and Spaces?</summary>
+						<p>
+							Yes. Each display has its own row for each Space. Switch Spaces to
+							return to the windows you arranged there.
+						</p>
+					</details>
+					<details>
+						<summary>Why does Window Row need Accessibility access?</summary>
+						<p>
+							Window Row uses macOS Accessibility to move, resize and focus
+							windows in other apps. The permission name varies by macOS
+							version. Follow the{' '}
+							<a href="/docs/#set-up-window-row">setup guide</a> for your Mac.
+						</p>
+					</details>
+					<details>
+						<summary>What information leaves my Mac?</summary>
+						<p>
+							Window Row arranges windows locally. Update checks contact
+							windowrow.com. When you activate a license, the app sends your key
+							and Mac name to Polar. See the{' '}
+							<a href="/privacy/#purchases-and-licenses">privacy policy</a> for
+							details.
+						</p>
+					</details>
+					{download && (
+						<>
+							<details>
+								<summary>What does the license include?</summary>
+								<p>
+									Pay {price} once to use Window Row on up to two Macs. All
+									updates through version 1.x are included. There's no
+									subscription.
+									{launchPricing &&
+										` The launch price ends when version 1.0 ships. New licenses will then cost ${regularPrice}. If you buy now, you won't pay the difference.`}
+								</p>
+							</details>
+							<details>
+								<summary>What happens after the free trial?</summary>
+								<p>
+									The 14 days start when you grant window access. Updates keep
+									the original start date. When the trial ends, tiling pauses
+									until you activate a license. You won't be charged
+									automatically.
+								</p>
+							</details>
+							<details>
+								<summary>Can I move my license to another Mac?</summary>
+								<p>
+									Yes. One license covers up to two Macs at a time. Choose{' '}
+									<strong>Settings → License → Deactivate This Mac…</strong> to
+									free a slot, then enter your key on the new Mac. If you no
+									longer have the old Mac, open the{' '}
+									<a href="https://polar.sh/tim-wehrle/portal">
+										Polar customer portal
+									</a>{' '}
+									to manage devices.
+								</p>
+							</details>
+						</>
+					)}
+				</section>
+				<section
+					id="pricing"
+					class="scroll-mt-8 text-center"
+				>
 					<Image
 						src={appIcon}
 						alt=""
@@ -268,22 +368,50 @@ const shortcuts = [
 						class="mx-auto mb-6"
 					/>
 					<h2>Window Row for Mac</h2>
-					<p class="mb-3.5">
-						{download
-							? 'Try Window Row free for 14 days.'
-							: 'The first public release is in development.'}
-						<br />
-						Window Row requires macOS 15 or later and permission to control
-						other apps.
-					</p>
-					{download && (
-						<p class="mb-3.5">
-							<a href={download}>Download Window Row {version}</a> ·{' '}
-							<a href="https://buy.polar.sh/polar_cl_oi13RfLmq4ZS4h2Ca38sQuhUV6x97GIksk4SI4VrFcq">
-								Buy a license
-							</a>
-						</p>
+					{download ? (
+						<>
+							<p class="text-xl">
+								<strong class="font-semibold text-[#191a1e]">
+									{launchPricing ? `${price} launch price` : price}
+								</strong>{' '}
+								· One-time purchase for up to two Macs
+							</p>
+							{launchPricing && (
+								<p class="mt-1">
+									New licenses will cost {regularPrice} starting with version
+									1.0.
+								</p>
+							)}
+							<p class="mt-2 text-sm">
+								14-day free trial · VAT included where applicable
+							</p>
+						</>
+					) : (
+						<p>The first public release is in development.</p>
 					)}
+					{download && (
+						<>
+							<a
+								href={download}
+								class={primaryButton}
+							>
+								Download for Mac{' '}
+								<ChevronRight
+									size={18}
+									stroke-width={2.5}
+								/>
+							</a>
+							<p class="mb-3.5 text-base">
+								Version {version} ·{' '}
+								<a href="https://buy.polar.sh/polar_cl_oi13RfLmq4ZS4h2Ca38sQuhUV6x97GIksk4SI4VrFcq">
+									Buy a license for {price}
+								</a>
+							</p>
+						</>
+					)}
+					<p class="mb-2 text-sm">
+						Requires macOS 15 or later and permission to control other apps.
+					</p>
 					<a href="https://github.com/timwehrle/WindowRow#build-from-source">
 						Build from source on GitHub
 					</a>

@@ -8,7 +8,8 @@
 	--sl-content-pad-x: clamp(1.25rem, 5vw, 4rem);
 	--sl-nav-gap: 1rem;
 	--sl-line-height: 1.65;
-	--sl-text-h1: clamp(2rem, 4vw, 2.6rem);
+	--sl-text-h1: clamp(1.9rem, 4vw, 2.25rem);
+	--sl-text-h3: 1.16rem;
 	--sl-text-h2: 1.45rem;
 	--sl-color-bg: #17181b;
 	--sl-color-bg-sidebar: #1d1e22;
@@ -21,7 +22,9 @@
 
 :root[data-theme='light'] {
 	--sl-color-bg: #fff;
-	--sl-color-bg-sidebar: #f7f8fa;
+	--sl-color-bg-sidebar: #f5f6f8;
+	--sl-color-text: #343539;
+	--sl-color-white: #17181b;
 	--sl-color-hairline-shade: #15255314;
 	--sl-color-accent: #0965d9;
 	--sl-color-text-accent: #075cc7;
@@ -46,7 +49,7 @@ header.header {
 	}
 
 	site-search button[data-open-modal] {
-		@apply rounded-[.7rem] border-hairline bg-sidebar;
+		@apply rounded-full border-hairline bg-sidebar;
 	}
 }
 
@@ -86,7 +89,7 @@ header.header {
 }
 
 .sidebar-content {
-	@apply pt-9;
+	@apply pt-7;
 }
 
 .top-level::before {
@@ -124,11 +127,81 @@ header.header {
 }
 
 .content-panel:first-child {
-	@apply pt-[clamp(2rem,5vw,3.5rem)] pb-[.85rem];
+	@apply pt-[clamp(1.5rem,4vw,2.5rem)] pb-[.85rem];
 }
 
 .content-panel + .content-panel {
 	@apply border-0 pt-0;
+}
+
+@media (min-width: 50rem) {
+	.sidebar .top-level {
+		@apply rounded-2xl bg-sidebar p-2;
+	}
+
+	.sidebar .top-level::before {
+		@apply mt-1.5;
+	}
+
+	.sidebar a.large[aria-current] {
+		@apply bg-[#0965d9] text-white;
+	}
+}
+
+h1,
+.sl-markdown-content h2 {
+	letter-spacing: -0.025em;
+}
+
+.setup,
+.preferences,
+.sl-markdown-content table {
+	@apply rounded-2xl border border-solid border-hairline bg-sidebar;
+}
+
+.setup,
+.preferences {
+	@apply px-4;
+}
+
+.preferences dt {
+	@apply m-0 pt-3 font-semibold text-ink;
+}
+
+.preferences dd {
+	@apply mx-0 ps-0 mt-1 mb-0 pb-3 text-[.95rem];
+}
+
+.preferences dd + dt {
+	@apply border-0 border-t border-solid border-hairline;
+}
+
+.setup details {
+	@apply m-0 border-0 p-0;
+}
+
+.setup details + details {
+	@apply border-0 border-t border-solid border-hairline;
+}
+
+.setup details[open] {
+	@apply pb-4;
+}
+
+.setup details summary {
+	@apply m-0 flex items-center justify-between gap-2 px-0 py-3;
+}
+
+.setup summary::before {
+	@apply order-last m-0 shrink-0 bg-link;
+}
+
+.setup summary:hover {
+	@apply text-link;
+}
+
+.setup details > :nth-child(2) {
+	@apply mt-0;
 }
 
 .sl-markdown-content img {
@@ -149,11 +222,27 @@ header.header {
 }
 
 .sl-markdown-content table {
-	@apply table w-full;
+	@apply table w-full border-separate border-spacing-0 px-4;
 }
 
 .sl-markdown-content :is(td, th) {
-	@apply border-hairline py-[.8rem];
+	@apply border-0 border-b border-solid border-hairline py-[.8rem] align-middle;
+}
+
+.sl-markdown-content th {
+	@apply text-sm font-medium text-muted;
+}
+
+.sl-markdown-content tr:last-child td {
+	@apply border-0;
+}
+
+.sl-markdown-content :is(td, th):last-child {
+	@apply text-right;
+}
+
+.sl-markdown-content td kbd {
+	@apply bg-(--sl-color-bg);
 }
 
 .sl-markdown-content td:last-child {
@@ -162,7 +251,7 @@ header.header {
 
 @media (max-width: 30rem) {
 	.sl-markdown-content table {
-		@apply text-[.9rem];
+		@apply px-2 text-[.9rem];
 	}
 
 	.sl-markdown-content td kbd {
@@ -185,4 +274,32 @@ header.header {
 html,
 body {
 	@apply overflow-x-clip;
+}
+
+.sl-markdown-content details[data-release] {
+	@apply rounded-2xl border border-solid border-hairline bg-sidebar px-5;
+}
+
+.sl-markdown-content details[data-release][open] {
+	@apply pb-5;
+}
+
+.sl-markdown-content details[data-release] summary {
+	@apply m-0 flex items-center gap-3 px-0 py-4 text-lg;
+}
+
+.sl-markdown-content details[data-release] summary img {
+	@apply m-0 size-11 rounded-none;
+}
+
+.sl-markdown-content details[data-release] summary::before {
+	@apply order-last m-0 ml-auto shrink-0 bg-link;
+}
+
+.sl-markdown-content details[data-release] summary + p {
+	@apply mt-0;
+}
+
+.sl-markdown-content details[data-release] > a {
+	@apply mt-4 inline-block text-sm font-medium;
 }
